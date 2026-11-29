@@ -28,6 +28,8 @@ the game.
   a minute after the game exits, it closes the window and the server.
 - `pythonw app.py --open` opens the window right away, also without the game running.
 - `python app.py --serve` serves the page at http://127.0.0.1:8771/ for any browser.
+- To start the watcher with Windows, put a shortcut in the Startup folder (`Win+R`,
+  `shell:startup`) that runs `pythonw.exe app.py --watch` with this folder as "Start in".
 
 The first start extracts icons, tile art and fonts into `cache/` (git-ignored), and again after a
 game update.
