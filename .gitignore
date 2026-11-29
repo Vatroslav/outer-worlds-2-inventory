@@ -1,0 +1,3 @@
+# everything extracted from the game and local state (icons, tile art, fonts, item data, window)
+cache/
+__pycache__/

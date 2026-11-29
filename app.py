@@ -1,0 +1,551 @@
+"""The Outer Worlds 2 inventory companion: a small local server and a window that shows your
+inventory from the newest save, styled with the game's own tiles, icons and fonts.
+
+How it works:
+- Save: save.py (stacks, counts, item class, junk flag, installed mods).
+- Game files: game.py (item name and description from the game text, icon and breakdown
+  materials from the item blueprint; weapons take their type name and icon from the _BASE parent).
+- Extracted assets go to cache/ (git-ignored): icons, tile art, fonts, items.json. Nothing from
+  the game is part of this repository.
+- The page (index.html) asks /state every 1.5 s; the server re-reads the save only when the newest
+  SaveGame.dat changes, i.e. when the game saves.
+
+Not shown (yet): prices, amounts of breakdown materials, weapon stats. Those are unversioned
+properties in the blueprints, not text.
+
+Usage:
+  python app.py            # extract assets and print a summary
+  python app.py --serve    # server only, http://127.0.0.1:8771/
+  pythonw app.py --open    # window right away, also without the game (server lives with it)
+  pythonw app.py --watch   # wait for the game; open the window when it starts (start.bat)
+"""
+
+import json
+import re
+import sys
+import threading
+import time
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import save as ts
+
+ROOT = Path(__file__).resolve().parent
+CACHE = ROOT / "cache"
+ASSETS = CACHE / "assets"
+PAGE = ROOT / "index.html"
+PORT = 8771
+_tg = None
+
+
+def tg():
+    """Game file reader (needs kraken_decompressor), loaded on first use."""
+    global _tg
+    if _tg is None:
+        import game
+
+        _tg = game
+    return _tg
+
+
+# --- item data from the game ------------------------------------------------------------
+
+GAME_PATH = re.compile(rb"/Game/(?:(?!/Game/)[A-Za-z0-9_/\-])+")
+
+
+def _texts(raw, table):
+    """FText references `01 03 [u32 id]` in file order. Ids below 10 count only inside a run of
+    FTexts (name, description, ...): elsewhere they are false hits in numeric data."""
+    out = []
+    for m in re.finditer(rb"\x01\x03(?=.{4})", raw, re.S):
+        a = m.start()
+        sid = int.from_bytes(raw[a + 2 : a + 6], "little")
+        chained = raw[a + 6 : a + 8] == b"\x01\x03" or raw[a - 6 : a - 4] == b"\x01\x03"
+        if (sid >= 10 or chained) and sid in table and table[sid] not in out:
+            out.append(table[sid])
+    return out
+
+
+def _is_name(t):
+    return len(t) <= 48 and not t.rstrip().endswith((".", "!", "?")) and "\n" not in t
+
+
+_brands = None
+
+
+def brand_names():
+    """Brand names (/Game/Blueprints/Item/Brands/*): never an item's own name."""
+    global _brands
+    if _brands is None:
+        table = tg().item_texts()
+        _brands = set()
+        s = tg().store()
+        for k in s.files:
+            if "/Content/Blueprints/Item/Brands/" in k and k.endswith(".uasset"):
+                for t in _texts(s.read_chunk(s.files[k]), table):
+                    if _is_name(t):
+                        _brands.add(t)
+    return _brands
+
+
+def _parent(path, names):
+    """Parent blueprint: the package path in the names with the longest shared class prefix."""
+    own = path.rsplit("/", 1)[-1].lower()
+    best, best_len = None, 0
+    for n in names:
+        if not n.startswith("/Game/Blueprints/") or n == path:
+            continue
+        last = n.rsplit("/", 1)[-1].lower()
+        k = 0
+        while k < min(len(own), len(last)) and own[k] == last[k]:
+            k += 1
+        if k > best_len and k >= len(last) * 0.6:
+            best, best_len = n, k
+    return best
+
+
+def item_info(path, depth=0):
+    """{name, brand, texts, icon, mats} for an item blueprint; missing parts come from parents."""
+    raw = tg().package_bytes(path)
+    if raw is None:
+        return {"name": None, "brand": None, "texts": [], "icon": None, "mats": []}
+    names = tg().ZenPackage(raw).names
+    texts = _texts(raw, tg().item_texts())
+    brands = brand_names()
+    brand = next((t for t in texts if t in brands), None)
+    texts = [t for t in texts if t not in brands]
+    name = next((t for t in texts if _is_name(t)), None)
+    soft = [m.group().decode() for m in GAME_PATH.finditer(raw)]
+    icon = next((s for s in soft if "/UI/Art/HUD/InventoryItems/" in s), None)
+    mats = []
+    for s in soft:
+        if "/Crafting/Materials/" in s and s != path and s not in mats:
+            mats.append(s)
+    if brand is None and "/WEAP/Class_" in path and name:
+        # on weapons the maker is the second short text after the type name
+        brand = next((t for t in texts[texts.index(name) + 1 :] if _is_name(t)), None)
+        texts = [t for t in texts if t != brand]
+    info = {"name": name, "brand": brand, "texts": [t for t in texts if t != name], "icon": icon, "mats": mats}
+    if name is None and "/Recipes/" in path:
+        # recipes have no name of their own: "Recipe: " + the crafted item (the last item path in
+        # the recipe blueprint). Derived here; the game may word it differently.
+        out = [s for s in soft if "/Game/Blueprints/" in s and s != path and "/Crafting/Materials/" not in s]
+        if out and depth == 0:
+            what = item_info(out[-1], depth + 1)["name"]
+            info["name"] = f"Recipe: {what}" if what else None
+        info["mats"] = []  # a recipe's materials are its ingredients, not breakdown output
+    if (info["name"] is None or info["icon"] is None) and depth < 4:
+        par = _parent(path, names)
+        others = [par] if par else []
+        if info["icon"] is None:  # e.g. unique armor takes its look from the outfit it is based on
+            others += [n for n in names if n.startswith("/Game/Blueprints/") and n != path and n != par]
+        for other in others:
+            pi = item_info(other, depth + 1)
+            if info["name"] is None and other == par:
+                info["name"] = pi["name"]
+                info["texts"] = info["texts"] or pi["texts"]
+                info["brand"] = info["brand"] or pi.get("brand")
+                info["mats"] = info["mats"] or pi["mats"]
+            info["icon"] = info["icon"] or pi["icon"]
+            if info["icon"] and info["name"]:
+                break
+    return info
+
+
+def item_db(paths):
+    """cache/items.json: {path: info}; only missing items are read, all again after a game update."""
+    f = CACHE / "items.json"
+    ver = tg().game_version()
+    db = {}
+    if f.exists():
+        old = json.loads(f.read_text(encoding="utf-8"))
+        if old.get("version") == ver:
+            db = old["items"]
+    missing = [p for p in paths if p not in db]
+    for p in missing:
+        db[p] = item_info(p)
+    for p in missing:
+        for m in db[p]["mats"]:
+            if m not in db:
+                db[m] = item_info(m)
+    if missing or not f.exists():
+        CACHE.mkdir(parents=True, exist_ok=True)
+        f.write_text(json.dumps({"version": ver, "items": db}, ensure_ascii=False, indent=0), encoding="utf-8")
+    return db
+
+
+def icon_file(game_path):
+    """Icon PNG in cache/assets/icons/ (extracted once); returns its URL or None."""
+    if not game_path:
+        return None
+    name = game_path.rsplit("/", 1)[-1]
+    f = ASSETS / "icons" / f"{name}.png"
+    if not f.exists():
+        img = None
+        for suffix in ("_128", ""):
+            img = tg().texture(game_path + suffix)
+            if img:
+                break
+        if img is None:
+            return None
+        f.parent.mkdir(parents=True, exist_ok=True)
+        img.save(f)
+    return f"icons/{f.name}"
+
+
+UI_ART = [
+    "GridItem_BG_Up", "GridItem_BG_Hover", "GridItem_BG_Focused", "GridItem_BG_Down",
+    "GridItem_OuterFrame_Active", "GridItem_OuterFrame_Focused", "GridItem_InnerBG_Filigree",
+    "GridItem_WeaponUnique", "GridItem_WeaponUncommon", "GridItem_WeaponPristine",
+    "GridItem_WeaponScience", "NewItemGlow", "ItemViewerDivider", "EquippedItem_Divider_Horizontal",
+    "ItemBacker",
+]
+FONTS = ["OBSTOW_Bold", "TwCenMT_Regular", "TwCenMT_Bold", "TwCenMT_Condensed", "TwCenMT_CondensedBold"]
+
+
+def export_ui():
+    """Tile art and fonts from the game into cache/assets/ui and /fonts (once)."""
+    for n in UI_ART:
+        f = ASSETS / "ui" / f"{n}.png"
+        if not f.exists():
+            img = tg().texture(f"/Game/UI/Inventory/Art/T_Inventory_{n}")
+            if img:
+                f.parent.mkdir(parents=True, exist_ok=True)
+                img.save(f)
+    idx = None
+    for n in FONTS:
+        if list((ASSETS / "fonts").glob(f"{n}.*")):
+            continue
+        idx = idx or tg().pak_index()
+        key = next(k for k in idx if k.endswith(f"/{n}.ufont"))
+        data = tg().pak_file(key)
+        ext = "otf" if data[:4] == b"OTTO" else "ttf"
+        (ASSETS / "fonts").mkdir(parents=True, exist_ok=True)
+        (ASSETS / "fonts" / f"{n}.{ext}").write_bytes(data)
+
+
+# --- state for the page -------------------------------------------------------------------
+
+# Page order; RULES are checked in their own order (recipes and mods before weapons and armor,
+# since their paths look like /Crafting/Recipes/Mods/Armor/...).
+TABS = ["Weapons", "Ammo", "Armor", "Helmets", "Mods", "Throwables", "Gadgets", "Food & Drink",
+        "Resources", "Recipes", "Junk", "Quest Items", "Collectibles", "Other"]
+RULES = [
+    ("Recipes", r"/Crafting/Recipes/"),
+    ("Mods", r"/Item/Mods/"),
+    ("Quest Items", r"/QuestItem"),
+    ("Collectibles", r"/Item/Collectibles/"),
+    ("Junk", r"/Item/Junk/"),
+    ("Ammo", r"/WEAP/Ammo/"),
+    ("Weapons", r"/WEAP/Class_"),
+    ("Helmets", r"/Armor/HeadGear/|/Helmet_|/Headgear_|/HeadGear_"),
+    ("Armor", r"/Armor/"),
+    ("Throwables", r"/Throwables/"),
+    ("Gadgets", r"/Item/Gadgets/"),
+    ("Food & Drink", r"/Item/Consumable/"),
+    ("Resources", r"/Item/Crafting/|/Item/Resources/|Lockpick|Bypass_Kit"),
+]
+
+
+def tab_of(path):
+    for name, pat in RULES:
+        if re.search(pat, path):
+            return name
+    return "Other"
+
+
+def build_state():
+    save = ts.latest_save()
+    inv = ts.inventory(ts.player(ts.load(save)))
+    db = item_db(tuple(sorted({r["path"] for r in inv})))
+    items, bits, hidden = [], 0, []
+    for r in inv:
+        if r["path"].endswith("/Bit_Cartridge"):
+            bits += r["count"]
+            continue
+        info = db.get(r["path"], {})
+        if not icon_file(info.get("icon")):
+            # no icon: an internal object the game does not show (e.g. the weapon behind a gadget)
+            hidden.append(r["cls"])
+            continue
+        mats = []
+        for m in info.get("mats", []):
+            mi = db.get(m, {})
+            mats.append({"name": mi.get("name") or m.rsplit("/", 1)[-1], "icon": icon_file(mi.get("icon"))})
+        items.append(
+            {
+                "id": r["id"],
+                "name": info.get("name") or r["cls"].removesuffix("_C"),
+                "brand": info.get("brand"),
+                "texts": info.get("texts", []),
+                "icon": icon_file(info.get("icon")),
+                "count": r["count"],
+                "tab": tab_of(r["path"]),
+                "junk": r["junk"],
+                # yellow tile = gear with a mod: the prebuilt "Modded" weapon variants and gear with
+                # installed mods. Armor material mods are the default faction look and don't count.
+                "modded": "/Modded/" in r["path"]
+                or any("/Mods/Armor/Materials/" not in m for m in r.get("mods", [])),
+                "mats": mats if r["junk"] else [],
+            }
+        )
+    st = save.stat()
+    return {
+        "save": save.parent.name,
+        "saved": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(st.st_mtime)),
+        "mtime": st.st_mtime,
+        "bits": bits,
+        "bits_icon": icon_file(db.get("/Game/Blueprints/Item/Currency/Bit_Cartridge", {}).get("icon")),
+        "hidden": len(hidden),
+        "tabs": TABS,
+        "items": items,
+    }
+
+
+_cache = {"key": None, "state": None, "error": None}
+_lock = threading.Lock()
+
+
+def current_state():
+    with _lock:
+        save = ts.latest_save()
+        key = (str(save), save.stat().st_mtime)
+        if key != _cache["key"]:
+            try:
+                _cache["state"] = build_state()
+                _cache["error"] = None
+                _cache["key"] = key
+            except Exception as e:  # the save may be mid-write; the next request tries again
+                _cache["error"] = f"{type(e).__name__}: {e}"
+        return _cache["state"], _cache["error"]
+
+
+class Handler(SimpleHTTPRequestHandler):
+    def __init__(self, *a, **k):
+        super().__init__(*a, directory=str(ASSETS), **k)
+
+    def log_message(self, *a):
+        pass
+
+    def do_GET(self):
+        if self.path in ("/", "/index.html"):
+            self._send(200, "text/html; charset=utf-8", PAGE.read_bytes())
+        elif self.path.startswith("/state"):
+            state, err = current_state()
+            body = json.dumps({"state": state, "error": err}, ensure_ascii=False).encode("utf-8")
+            self._send(200, "application/json; charset=utf-8", body)
+        else:
+            super().do_GET()
+
+    def _send(self, code, ctype, body):
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+# --- window and game watcher ----------------------------------------------------------------
+
+GAME_EXES = {"theouterworlds2-win64-shipping.exe", "theouterworlds2.exe"}
+WINDOW_GEO = CACHE / "window.json"
+
+
+def running_exes():
+    import subprocess
+
+    out = subprocess.run(
+        ["tasklist", "/FO", "CSV", "/NH"], capture_output=True, text=True, errors="replace",
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    ).stdout
+    return {line.split('","')[0].strip('"').lower() for line in out.splitlines() if line}
+
+
+def app_icon():
+    """Window icon (.ico) made from the game's Bit Cartridge item icon."""
+    ico = CACHE / "app.ico"
+    src = ASSETS / "icons" / "Bit_Cartridge.png"
+    if not ico.exists() and src.exists():
+        from PIL import Image
+
+        Image.open(src).save(ico, sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128)])
+    return str(ico) if ico.exists() else None
+
+
+def _portrait_workarea():
+    """Work area of the first monitor that is taller than wide: {x, y, width, height} or None."""
+    import ctypes
+    from ctypes import wintypes
+
+    found = []
+
+    class MONITORINFO(ctypes.Structure):
+        _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT),
+                    ("rcWork", wintypes.RECT), ("dwFlags", wintypes.DWORD)]
+
+    def cb(hmon, _hdc, _rect, _data):
+        mi = MONITORINFO()
+        mi.cbSize = ctypes.sizeof(MONITORINFO)
+        ctypes.windll.user32.GetMonitorInfoW(hmon, ctypes.byref(mi))
+        r = mi.rcWork
+        if r.bottom - r.top > r.right - r.left:
+            found.append({"x": r.left, "y": r.top, "width": r.right - r.left, "height": r.bottom - r.top})
+        return True
+
+    proc = ctypes.WINFUNCTYPE(ctypes.c_int, wintypes.HMONITOR, wintypes.HDC, ctypes.POINTER(wintypes.RECT), wintypes.LPARAM)
+    ctypes.windll.user32.SetProcessDPIAware()
+    ctypes.windll.user32.EnumDisplayMonitors(None, None, proc(cb), 0)
+    return found[0] if found else None
+
+
+def window_main(keep=False, selftest=False):
+    """Own window (pywebview on the Windows WebView2 runtime). Remembers position and size
+    (cache/window.json); first time it opens on a portrait monitor if there is one. Filters persist
+    (storage in cache/webview). Closes itself a minute after the game exits, unless keep=True."""
+    import ctypes
+
+    import webview
+
+    ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("TOW2Inventory")  # own taskbar button
+    geo = {"width": 1080, "height": 1850, "x": None, "y": None}
+    geo.update(_portrait_workarea() or {})
+    if WINDOW_GEO.exists():
+        geo.update(json.loads(WINDOW_GEO.read_text(encoding="utf-8")))
+    win = webview.create_window(
+        "TOW2 Inventory", f"http://127.0.0.1:{PORT}/", width=geo["width"], height=geo["height"],
+        x=geo["x"], y=geo["y"], background_color="#070c16", min_size=(400, 400),
+    )
+
+    # pywebview reports the outer frame (borders included) but creates the window from these
+    # numbers; the difference is measured once it is shown, so a saved size doesn't grow each time
+    frame = {}
+
+    def on_shown():
+        time.sleep(0.5)
+        frame.update(dx=win.x - (geo["x"] or win.x), dy=win.y - (geo["y"] or win.y),
+                     dw=win.width - geo["width"], dh=win.height - geo["height"])
+
+    win.events.shown += on_shown
+
+    def save_geo():
+        try:
+            if win.width and win.height and win.width > 200 and frame:
+                g = {"x": win.x - frame["dx"], "y": win.y - frame["dy"],
+                     "width": win.width - frame["dw"], "height": win.height - frame["dh"]}
+                WINDOW_GEO.parent.mkdir(parents=True, exist_ok=True)
+                WINDOW_GEO.write_text(json.dumps(g), encoding="utf-8")
+        except Exception:
+            pass
+
+    win.events.closing += save_geo
+
+    def guard():
+        if selftest:
+            win.events.loaded.wait(20)
+            n = 0
+            for _ in range(20):
+                n = win.evaluate_js("document.querySelectorAll('.item').length") or 0
+                if n:
+                    break
+                time.sleep(0.5)
+            print("window:", win.title, "| tiles on the page:", n)
+            win.destroy()
+            return
+        last = time.time()
+        while True:
+            time.sleep(5)
+            if running_exes() & GAME_EXES:
+                last = time.time()
+            elif not keep and time.time() - last > 60:
+                save_geo()
+                win.destroy()
+                return
+
+    webview.start(guard, private_mode=False, storage_path=str(CACHE / "webview"), icon=app_icon())
+
+
+def open_window():
+    """Starts the window as its own process (pythonw); without pywebview, the default browser."""
+    import subprocess
+
+    try:
+        import webview  # noqa: F401
+
+        pyw = Path(sys.executable).with_name("pythonw.exe")
+        exe = str(pyw if pyw.exists() else sys.executable)
+        subprocess.Popen([exe, str(Path(__file__).resolve()), "--window"], cwd=str(ROOT))
+    except ImportError:
+        import webbrowser
+
+        webbrowser.open(f"http://127.0.0.1:{PORT}/")
+
+
+def watch(exes=GAME_EXES, window=True):
+    """Waits for the game: when it starts, starts the server and opens the window; a minute after
+    the game exits, stops the server. Started by start.bat."""
+    log = CACHE / "watch.log"
+    CACHE.mkdir(parents=True, exist_ok=True)
+
+    def note(msg):
+        with open(log, "a", encoding="utf-8") as f:
+            f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + msg + "\n")
+
+    srv, last_seen = None, 0.0
+    note("watch start")
+    while True:
+        try:
+            if running_exes() & exes:
+                last_seen = time.time()
+                if srv is None:
+                    export_ui()
+                    try:
+                        srv = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
+                    except OSError:
+                        note("port in use - already running (--open)")
+                        srv = False
+                    if srv:
+                        threading.Thread(target=srv.serve_forever, daemon=True).start()
+                        note("game started, server up")
+                    if window and srv:
+                        open_window()
+            elif srv is not None and time.time() - last_seen > 60:
+                if srv:
+                    srv.shutdown()
+                    srv.server_close()
+                note("game exited, server down")
+                srv = None
+        except Exception as e:
+            note(f"error: {type(e).__name__}: {e}")
+        time.sleep(5)
+
+
+def main():
+    if "--open" in sys.argv:
+        export_ui()
+        srv = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        window_main(keep=True)
+        srv.shutdown()
+        return
+    if "--window" in sys.argv:
+        window_main(keep="--keep" in sys.argv, selftest="--selftest" in sys.argv)
+        return
+    if "--watch" in sys.argv:
+        exe = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--exe=")), None)
+        watch({exe.lower()} if exe else GAME_EXES, window="--no-window" not in sys.argv)
+        return
+    export_ui()
+    state, err = current_state()
+    if err:
+        raise SystemExit(err)
+    print(f"save {state['save']} ({state['saved']}): {len(state['items'])} stacks, {state['bits']} bits, "
+          f"{state['hidden']} hidden (no icon)")
+    if "--serve" in sys.argv:
+        srv = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
+        print(f"http://127.0.0.1:{PORT}/  (Ctrl+C to stop)")
+        srv.serve_forever()
+
+
+if __name__ == "__main__":
+    main()
