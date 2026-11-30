@@ -8,16 +8,24 @@ Container and Player.dat basics are also documented in swallace17/tow2-save-brid
 - Player position: 3 doubles (cm) at payload+46 of `Player.dat`.
 - Inventory: the `CSHF` record in `Player.dat` whose payload starts with `01 02 0b` [u32 count]
   holds entries `02 00 00 00 01 00 00 00 [u32 object id] 01 0b 01 00 ...` (mod items have one
-  extra byte 02 after the id, shifting the rest by one). Byte +30 is flags (bit 4 = junk; on 11
-  saves set exactly for Item/Junk items). Byte +34 is 1 or 2 (2 on gear but also on a crafting
-  material, meaning unknown). Byte +63 is the kind: 1 = stack (u32 count at +64; collectibles
-  have a 1-byte-shorter entry and no count), 2 = gear (float at +64, probably condition). The
-  last 8 bytes of an entry are a u64 pointing to the same field of the next entry: entries are
-  read as a chain.
+  extra byte 02 after the id, shifting the rest by one). Byte +30 is flags (bit 4 = junk: set on
+  Item/Junk items and on gear the player marked as junk - a Light Revolver in the game's Junk tab,
+  2026-11-30). Byte +34 is 1 or 2 (2 on gear but also on a crafting material, meaning unknown).
+  Byte +63 is the kind: 1 = stack (u32 count at +64; collectibles have a 1-byte-shorter entry and
+  no count), 2 = gear (float at +64, probably condition). Mod items have no kind byte: their count
+  is the u32 at +64 without the shift (Plasma Soak x2 in the game and in the save, 2026-11-30;
+  1 or 2 on every save). The last 8 bytes of an entry are a u64 pointing to the same field of the
+  next entry: entries are read as a chain.
+- The same id can appear in two entries: two copies of one item (2026-11-30: two Light Revolvers,
+  one of them marked junk, both shown by the game). Every entry is an item.
 - Item class: after the string `PlayerInventoryComponent` comes a list `[u32 0][path][class_C]`
   ordered by object id: the class of object id k is list[k - lowest id]. Mods installed in gear
   are on that list too but have no entry of their own; armor lists them as
   [u32 count][u32 id ...][ff ff ff ff].
+- Inhaler primers in use are not inventory entries: they are objects of the player's equipment,
+  `[u32 len][/Game/Blueprints/Item/Inhaler/...][u32 len][class_C]` elsewhere in `Player.dat`,
+  before or after the inventory class list depending on the save (the game shows the one in
+  inhaler slot 1 in its Inhaler & Gadgets tab, 2026-11-30).
 
 Usage:
   python save.py            # inventory of the newest save
@@ -74,10 +82,15 @@ ENTRY_HEAD = re.compile(rb"\x02\x00\x00\x00\x01\x00\x00\x00(.{4})\x01\x0b\x01\x0
 
 def _class_list(p):
     """Classes after PlayerInventoryComponent up to the first /Script/ class: [(path, class)]."""
+    return _class_list_span(p)[0]
+
+
+def _class_list_span(p):
+    """(_class_list, start, end) - the byte range the list takes in Player.dat."""
     k = p.find(b"PlayerInventoryComponent\x00")
     if k < 0:
         raise ValueError("no PlayerInventoryComponent")
-    q = k + len("PlayerInventoryComponent") + 1
+    q = start = k + len("PlayerInventoryComponent") + 1
     out = []
     while q + 8 < len(p):
         z, n = struct.unpack_from("<II", p, q)
@@ -90,7 +103,7 @@ def _class_list(p):
         (n2,) = struct.unpack_from("<I", p, q)
         out.append((path, p[q + 4 : q + 4 + n2 - 1].decode()))
         q += 4 + n2
-    return out
+    return out, start, q
 
 
 def inventory(p):
@@ -122,15 +135,18 @@ def inventory(p):
         if e[:8] != b"\x02\x00\x00\x00\x01\x00\x00\x00" or sh < 0:
             raise ValueError(f"entry at {s} has no header")
         (oid,) = struct.unpack_from("<I", e, 8)
-        kind = e[63 + sh]
-        has_count = kind == 1 and len(e) == 84 + sh
+        if sh == 1:  # mod item: no kind byte, count at +64
+            kind, count = 1, struct.unpack_from("<I", e, 64)[0]
+        else:
+            kind = e[63 + sh]
+            count = struct.unpack_from("<I", e, 64 + sh)[0] if kind == 1 and len(e) == 84 + sh else 1
         raw.append(
             {
                 "id": oid,
                 "junk": bool(e[30 + sh] & 4),
                 "mod": sh == 1,
                 "kind": {1: "stack", 2: "gear"}.get(kind, f"?{kind}"),
-                "count": struct.unpack_from("<I", e, 64 + sh)[0] if has_count else 1,
+                "count": count,
                 "condition": struct.unpack_from("<f", e, 64 + sh)[0] if kind == 2 else None,
                 "_tail": e[64 + sh : -8],
             }
@@ -139,12 +155,8 @@ def inventory(p):
     base = min(r["id"] for r in raw)
     own = {r["id"] for r in raw}
     installed = {base + i for i, (path, _c) in enumerate(classes) if base + i not in own and "/Mods/" in path}
-    seen = set()
     out = []
     for r in raw:
-        if r["id"] in seen:  # the same object twice (an equipped weapon): show once
-            continue
-        seen.add(r["id"])
         i = r["id"] - base
         if not (0 <= i < len(classes)):
             raise ValueError(f"id {r['id']} outside the class list ({len(classes)})")
@@ -156,6 +168,25 @@ def inventory(p):
     return out
 
 
+INHALER = re.compile(rb"(.{4})(/Game/Blueprints/Item/Inhaler/[A-Za-z0-9_/]+)\x00(.{4})([A-Za-z0-9_]+_C)\x00", re.S)
+
+
+def inhaler_items(p):
+    """Inhaler items in use (primers): equipment objects outside the inventory class list, each a
+    stack of 1. Same dict shape as inventory() entries, id None."""
+    _cl, start, end = _class_list_span(p)
+    out = []
+    for m in INHALER.finditer(p):
+        path, cls = m.group(2).decode(), m.group(4).decode()
+        if start <= m.start() < end:  # an inventory entry, already in inventory()
+            continue
+        if struct.unpack("<I", m.group(1))[0] != len(path) + 1 or struct.unpack("<I", m.group(3))[0] != len(cls) + 1:
+            continue
+        out.append({"id": None, "path": path, "cls": cls, "kind": "stack", "count": 1, "condition": None,
+                    "junk": False, "mod": False, "mods": []})
+    return out
+
+
 EQUIP = re.compile(r"/(?:WEAP|Armor)/")
 
 
@@ -164,7 +195,7 @@ def check(path):
     inv = inventory(player(load(path)))
     bad = []
     for r in inv:
-        is_equip = bool(EQUIP.search(r["path"])) and "/Ammo/" not in r["path"]
+        is_equip = bool(EQUIP.search(r["path"])) and "/Ammo/" not in r["path"] and "/Mods/" not in r["path"]
         if r["kind"] == "gear" and not is_equip:
             bad.append(r)
         if r["kind"] == "stack" and is_equip and r["count"] > 1:
@@ -181,7 +212,8 @@ def main():
             except ValueError as e:
                 print(f.parent.name[:12], "ERROR", e)
         return
-    for r in inventory(player(load(latest_save()))):
+    p = player(load(latest_save()))
+    for r in inventory(p) + inhaler_items(p):
         extra = f"x{r['count']}" if r["kind"] == "stack" else r["kind"]
         print(r["id"], "J" if r["junk"] else " ", r["cls"], extra)
 

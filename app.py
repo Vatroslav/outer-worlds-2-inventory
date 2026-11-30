@@ -241,7 +241,7 @@ RULES = [
     ("Helmets", r"/Armor/HeadGear/|/Helmet_|/Headgear_|/HeadGear_"),
     ("Armor", r"/Armor/"),
     ("Throwables", r"/Throwables/"),
-    ("Gadgets", r"/Item/Gadgets/"),
+    ("Gadgets", r"/Item/Gadgets/|/Item/Inhaler/"),
     ("Food & Drink", r"/Item/Consumable/"),
     ("Resources", r"/Item/Crafting/|/Item/Resources/|Lockpick|Bypass_Kit"),
 ]
@@ -254,14 +254,23 @@ def tab_of(path):
     return "Other"
 
 
+# Inventory objects the game does not list in any inventory tab: character customization such as
+# a prosthetic limb (it showed up as "The Aviator (Wrapped)", 2026-11-30).
+NOT_SHOWN = re.compile(r"/Armor/Accessories/")
+
+
 def build_state():
     save = ts.latest_save()
-    inv = ts.inventory(ts.player(ts.load(save)))
+    p = ts.player(ts.load(save))
+    inv = ts.inventory(p) + ts.inhaler_items(p)
     db = item_db(tuple(sorted({r["path"] for r in inv})))
     items, bits, hidden = [], 0, []
     for r in inv:
         if r["path"].endswith("/Bit_Cartridge"):
             bits += r["count"]
+            continue
+        if NOT_SHOWN.search(r["path"]):
+            hidden.append(r["cls"])
             continue
         info = db.get(r["path"], {})
         if not icon_file(info.get("icon")):
@@ -280,10 +289,14 @@ def build_state():
                 "texts": info.get("texts", []),
                 "icon": icon_file(info.get("icon")),
                 "count": r["count"],
-                "tab": tab_of(r["path"]),
+                # gear marked as junk is in the game's Junk tab only
+                "tab": "Junk" if r["junk"] else tab_of(r["path"]),
                 "junk": r["junk"],
-                # yellow tile = gear with a mod: the prebuilt "Modded" weapon variants and gear with
-                # installed mods. Armor material mods are the default faction look and don't count.
+                # Placeholder, known to be off: the game colours a tile by the item's rarity
+                # (EItemRarity in the exe: Common, Uncommon, Unique, Science). Screenshots
+                # 2026-11-30: "Modded" weapons, uncommon materials and recipes green, Scoundrel's
+                # Aegis, some quest items and collectibles orange. Rarity is an unversioned
+                # blueprint property and is not read yet; until then gear with a mod gets the overlay.
                 "modded": "/Modded/" in r["path"]
                 or any("/Mods/Armor/Materials/" not in m for m in r.get("mods", [])),
                 "mats": mats if r["junk"] else [],

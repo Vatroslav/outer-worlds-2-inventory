@@ -9,7 +9,10 @@ game's inventory.
   gadgets, food and drink, resources, recipes, junk, quest items, collectibles), with counts.
 - Bits in the header.
 - Click an item for its description, maker and, for junk, what it breaks down into.
-- Gear with a mod gets the yellow tile; items that are new or whose count changed glow briefly.
+- Gear marked as junk is listed under junk, like in the game; the primer in the inhaler is listed
+  with the gadgets.
+- Gear with a mod gets a coloured tile. The game colours tiles by item rarity (green, orange),
+  which the app does not read yet. Items that are new or whose count changed glow briefly.
 - Category filters and search; the window remembers its position and size.
 
 It only reads files. Saves and the game install are never changed, and nothing is injected into
