@@ -93,7 +93,9 @@ class IoStore:
         (nophs,) = struct.unpack_from("<I", d, 96)
         self.block_size = cbs
         p = hs
-        p += 12 * ec  # chunk ids
+        # chunk ids: [u64 id][u16 index][u8 pad][u8 type]; for package data the id is the package id
+        self.chunk_ids = [struct.unpack_from("<QHxB", d, p + 12 * i) for i in range(ec)]
+        p += 12 * ec
         self.offlen = []
         for i in range(ec):
             e = d[p + 10 * i : p + 10 * i + 10]
@@ -183,6 +185,34 @@ class IoStore:
         return bytes(out[start : start + length])
 
 
+def script_objects(global_utoc):
+    """{FPackageObjectIndex: "/Script/Module.Object"} from the ScriptObjects chunk (type 5) of
+    global.utoc: a name batch, then [i32 count] x [u32 name][u32 number][u64 global index]
+    [u64 outer][u64 cdo class]."""
+    g = IoStore(global_utoc)
+    i = next(k for k, c in enumerate(g.chunk_ids) if c[2] == 5)
+    d = g.read_chunk(i)
+    names, p = ZenPackage._read_names(d, 0)
+    (n,) = struct.unpack_from("<i", d, p)
+    p += 4
+    rows = {}
+    for k in range(n):
+        ni, nn, gi, outer, _cdo = struct.unpack_from("<IIQQQ", d, p + 32 * k)
+        base = names[ni & 0x3FFFFFFF]
+        rows[gi] = (f"{base}_{nn - 1}" if nn else base, outer)
+    out = {}
+    for gi, (name, outer) in rows.items():
+        parts = [name]
+        seen = 0
+        while outer in rows and seen < 16:
+            parts.append(rows[outer][0])
+            outer = rows[outer][1]
+            seen += 1
+        parts.reverse()
+        out[gi] = parts[0] + ("." + ".".join(parts[1:]) if len(parts) > 1 else "")
+    return out
+
+
 class ZenPackage:
     """Cooked package (Zen format, UE 5.3+): names, export map, export data."""
 
@@ -239,6 +269,18 @@ class ZenPackage:
                 names.append(d[p : p + n].decode("latin-1"))
                 p += n
         return names, p
+
+    def export_entry(self, i):
+        """Export i with its class, super and template as FPackageObjectIndex (u64)."""
+        q = self.export_map_off + 72 * i
+        outer, cls, sup, tmpl = struct.unpack_from("<4Q", self.data, q + 24)
+        return dict(self.exports[i], outer=outer, class_index=cls, super_index=sup, template=tmpl)
+
+    def imported_packages(self):
+        """Names of the imported packages (name batch at ImportedPackageNamesOffset, UE 5.3+)."""
+        (off,) = struct.unpack_from("<i", self.data, 48)
+        names, _p = self._read_names(self.data, off)
+        return names
 
     def name(self, index, number):
         base = self.names[index & 0x3FFFFFFF]

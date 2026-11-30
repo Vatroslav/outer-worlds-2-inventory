@@ -22,6 +22,9 @@ styled with tiles, icons and fonts extracted from the game install. Python, no b
 ## Where things are
 
 - Save format and parsing: `save.py` docstring. Game files: `game.py`, `iostore.py`.
+- Blueprint values (rarity, and the way to prices, weight, breakdown amounts): `props.py` with the
+  usmap mappings from `usmap.py`; the `.usmap` (Nexus mod 103) lives in `cache/mappings/`, not in
+  the repo. Every item CDO must read to exactly 4 bytes before its end, otherwise the layout is off.
 - Vatra's notes about the game, the app's decisions and what is still unverified: `~/github/gaming`,
   file `igre/the-outer-worlds-2.md`, section "Inventar app".
 - Run: `start.bat` (watcher), `pythonw app.py --open` (window now), `python app.py --window

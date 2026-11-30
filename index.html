@@ -59,7 +59,12 @@ section h2 small { font-family: "TwCen"; font-size: 14px; color: var(--dim); let
 .item:hover .tile { background-image: url("ui/GridItem_BG_Hover.png"); }
 .item.sel .tile { background-image: url("ui/GridItem_BG_Focused.png"); }
 .tile .q { position: absolute; inset: 0; background: center / 100% 100% no-repeat; pointer-events: none; }
-.tile .q.unique { background-image: url("ui/GridItem_WeaponUnique.png"); }
+.tile .q.uncommon { background-image: url("ui/Rarity_uncommon.png"); }
+.tile .q.unique { background-image: url("ui/Rarity_unique.png"); }
+.tile .q.science { background-image: url("ui/Rarity_science.png"); }
+.item.mod .tile { background-image: url("ui/ModItem_BG_Up.png"); }
+.item.mod:hover .tile, .item.mod.sel .tile { background-image: url("ui/ModItem_BG_Hover.png"); }
+.tile .modgrid { position: absolute; inset: 9%; background: url("ui/ModGrid.png") center / 100% 100% no-repeat; opacity: .45; pointer-events: none; }
 .tile .frame { position: absolute; inset: 0; background: url("ui/GridItem_OuterFrame_Focused.png") center / 100% 100% no-repeat; display: none; mix-blend-mode: screen; }
 .item.sel .frame { display: block; }
 .tile img.icon { position: absolute; left: 11%; top: 11%; width: 78%; height: 78%; object-fit: contain; filter: drop-shadow(0 2px 3px rgba(0, 0, 0, .7)); }
@@ -143,8 +148,10 @@ function render(changed = new Set()) {
       (total !== items.length ? `, ${total} pcs` : "") + `</small></h2><div class="divider"></div><div class="grid">`;
     for (const it of items) {
       const k = key(it);
-      html += `<div class="item ${selected === k ? "sel" : ""} ${changed.has(k) ? "changed" : ""}" data-key="${esc(k)}">` +
-        `<div class="tile"><div class="glow"></div>${it.modded ? '<div class="q unique"></div>' : ""}` +
+      const overlay = it.mod ? '<div class="modgrid"></div>'
+        : it.rarity && it.rarity !== "common" ? `<div class="q ${esc(it.rarity)}"></div>` : "";
+      html += `<div class="item ${it.mod ? "mod" : ""} ${selected === k ? "sel" : ""} ${changed.has(k) ? "changed" : ""}" data-key="${esc(k)}">` +
+        `<div class="tile"><div class="glow"></div>${overlay}` +
         `<img class="icon" src="${esc(it.icon)}" alt="">${it.count > 1 ? `<div class="count">${it.count}</div>` : ""}` +
         `<div class="frame"></div></div><div class="name">${esc(it.name)}</div></div>`;
     }

@@ -15,7 +15,7 @@ properties in the blueprints, not text.
 
 Usage:
   python app.py            # extract assets and print a summary
-  python app.py --serve    # server only, http://127.0.0.1:8771/
+  python app.py --serve    # server only, http://127.0.0.1:8771/ (--port=N for another port)
   pythonw app.py --open    # window right away, also without the game (server lives with it)
   pythonw app.py --watch   # wait for the game; open the window when it starts (start.bat)
 """
@@ -168,7 +168,16 @@ def item_db(paths):
         for m in db[p]["mats"]:
             if m not in db:
                 db[m] = item_info(m)
-    if missing or not f.exists():
+    # rarity needs the usmap mappings; read once they are there (None = could not be read)
+    import usmap
+
+    no_rarity = [p for p in paths if "rarity" not in db[p]] if usmap.mappings() else []
+    if no_rarity:
+        import props
+
+        for p in no_rarity:
+            db[p]["rarity"] = props.rarity(p)
+    if missing or no_rarity or not f.exists():
         CACHE.mkdir(parents=True, exist_ok=True)
         f.write_text(json.dumps({"version": ver, "items": db}, ensure_ascii=False, indent=0), encoding="utf-8")
     return db
@@ -198,8 +207,56 @@ UI_ART = [
     "GridItem_OuterFrame_Active", "GridItem_OuterFrame_Focused", "GridItem_InnerBG_Filigree",
     "GridItem_WeaponUnique", "GridItem_WeaponUncommon", "GridItem_WeaponPristine",
     "GridItem_WeaponScience", "NewItemGlow", "ItemViewerDivider", "EquippedItem_Divider_Horizontal",
-    "ItemBacker",
+    "ItemBacker", "ModItem_BG_Up", "ModItem_BG_Hover", "ModItem_InnerBG_Grid",
 ]
+RARITY_ART = {"uncommon": "Uncommon", "unique": "Unique", "science": "Science"}
+
+
+def _srgb(c):
+    c = min(1.0, max(0.0, c))
+    return 12.92 * c if c <= 0.0031308 else 1.055 * c ** (1 / 2.4) - 0.055
+
+
+def _lum(p):
+    return 0.299 * p[0] + 0.587 * p[1] + 0.114 * p[2]
+
+
+def export_rarity():
+    """Rarity overlays (cache/assets/ui/Rarity_<rarity>.png): the game draws a tile overlay through
+    a material instance (MI_GridItem_Weapon<Rarity>) with two colours, Color1 and Color2. Here the
+    overlay texture is recoloured from Color1 to Color2 by its brightness; that formula is ours,
+    matched to a screenshot (Unique tile 163,119,48 here, 164,119,46 in the game, 2026-11-30).
+    Needs the usmap mappings to read the material; without them nothing is made."""
+    from PIL import Image
+
+    import props
+
+    ui = ASSETS / "ui"
+    for key, n in RARITY_ART.items():
+        f, src = ui / f"Rarity_{key}.png", ui / f"GridItem_Weapon{n}.png"
+        if f.exists() or not src.exists():
+            continue
+        cols = props.material_colors(f"/Game/UI/Inventory/Art/MI_GridItem_Weapon{n}")
+        if "Color1" not in cols or "Color2" not in cols:
+            continue
+        c1 = [255 * _srgb(v) for v in cols["Color1"][:3]]
+        c2 = [255 * _srgb(v) for v in cols["Color2"][:3]]
+        im = Image.open(src).convert("RGBA")
+        px = list(im.getdata())
+        vis = [_lum(p) for p in px if p[3] > 20]
+        lo, hi = min(vis), max(vis)
+        out = []
+        for p in px:
+            t = min(1.0, max(0.0, (_lum(p) - lo) / ((hi - lo) or 1)))
+            out.append(tuple(round(c1[i] + (c2[i] - c1[i]) * t) for i in range(3)) + (p[3],))
+        im.putdata(out)
+        im.save(f)
+    grid, src = ui / "ModGrid.png", ui / "ModItem_InnerBG_Grid.png"
+    if not grid.exists() and src.exists():
+        # white lines on black: brightness becomes alpha; the orange is our pick, close to the game
+        im = Image.open(src).convert("RGBA")
+        im.putdata([(232, 140, 40, round(_lum(p) * p[3] / 255)) for p in im.getdata()])
+        im.save(grid)
 FONTS = ["OBSTOW_Bold", "TwCenMT_Regular", "TwCenMT_Bold", "TwCenMT_Condensed", "TwCenMT_CondensedBold"]
 
 
@@ -222,6 +279,7 @@ def export_ui():
         ext = "otf" if data[:4] == b"OTTO" else "ttf"
         (ASSETS / "fonts").mkdir(parents=True, exist_ok=True)
         (ASSETS / "fonts" / f"{n}.{ext}").write_bytes(data)
+    export_rarity()
 
 
 # --- state for the page -------------------------------------------------------------------
@@ -292,13 +350,10 @@ def build_state():
                 # gear marked as junk is in the game's Junk tab only
                 "tab": "Junk" if r["junk"] else tab_of(r["path"]),
                 "junk": r["junk"],
-                # Placeholder, known to be off: the game colours a tile by the item's rarity
-                # (EItemRarity in the exe: Common, Uncommon, Unique, Science). Screenshots
-                # 2026-11-30: "Modded" weapons, uncommon materials and recipes green, Scoundrel's
-                # Aegis, some quest items and collectibles orange. Rarity is an unversioned
-                # blueprint property and is not read yet; until then gear with a mod gets the overlay.
-                "modded": "/Modded/" in r["path"]
-                or any("/Mods/Armor/Materials/" not in m for m in r.get("mods", [])),
+                # tile colour = Item.ItemRarity (props.py); matched the game on every coloured
+                # tile of the 2026-11-30 screenshots. Mod items have their own orange tile instead.
+                "rarity": info.get("rarity"),
+                "mod": "/Item/Mods/" in r["path"],
                 "mats": mats if r["junk"] else [],
             }
         )
@@ -555,8 +610,9 @@ def main():
     print(f"save {state['save']} ({state['saved']}): {len(state['items'])} stacks, {state['bits']} bits, "
           f"{state['hidden']} hidden (no icon)")
     if "--serve" in sys.argv:
-        srv = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
-        print(f"http://127.0.0.1:{PORT}/  (Ctrl+C to stop)")
+        port = next((int(a.split("=", 1)[1]) for a in sys.argv if a.startswith("--port=")), PORT)
+        srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+        print(f"http://127.0.0.1:{port}/  (Ctrl+C to stop)")
         srv.serve_forever()
 
 
