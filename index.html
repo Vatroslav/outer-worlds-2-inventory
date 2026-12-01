@@ -93,7 +93,8 @@ section h2 small { font-family: "TwCen"; font-size: 14px; color: var(--dim); let
 .mat { display: flex; align-items: center; gap: 4px; font-size: 15px; }
 .mat img { width: 34px; height: 34px; }
 .error { color: #ff9b8a; }
-nav.views { display: flex; gap: 26px; align-items: baseline; }
+nav.views { display: flex; flex-wrap: wrap; gap: 2px 24px; align-items: baseline; }
+nav.views a { white-space: nowrap; }
 nav.views a {
   font-family: "OBSTOW", serif; font-size: 26px; letter-spacing: 3px; color: #6f8fb3; cursor: pointer;
   user-select: none; padding-bottom: 3px; border-bottom: 2px solid transparent;
@@ -101,7 +102,17 @@ nav.views a {
 nav.views a:hover { color: #b9cde3; }
 nav.views a.on { color: #f2f5f9; border-bottom-color: rgba(230, 195, 106, .8); }
 nav.views a span { font-family: "TwCenCond"; font-size: 18px; letter-spacing: 0; color: var(--dim); margin-left: 4px; }
-body.locked-view #invControls, body.locked-view #detail { display: none; }
+body.no-inv #invControls, body.no-inv #detail { display: none; }
+.reader { padding: 18px 4px; }
+.reader .bar { display: flex; align-items: center; gap: 16px; }
+.reader button.pp {
+  width: 84px; height: 84px; border-radius: 50%; border: 2px solid var(--gold); background: rgba(20, 40, 66, .85);
+  color: var(--gold); font: 34px/1 "Segoe UI Symbol", sans-serif; cursor: pointer;
+}
+.reader button.pp:hover { background: rgba(40, 70, 110, .9); }
+.reader .what { font-family: "TwCenCond"; font-size: 22px; letter-spacing: 1px; text-transform: uppercase; }
+.reader .when { color: var(--dim); font-size: 14px; }
+.reader .text { margin-top: 18px; font-size: 19px; line-height: 1.4; color: #dfe8f2; white-space: pre-line; }
 .hint { color: var(--dim); }
 .lk { display: flex; gap: 12px; align-items: center; padding: 8px 4px; border-bottom: 1px solid rgba(61, 94, 134, .3); }
 .lk img.shot { flex: 0 0 auto; width: 200px; height: auto; border: 1px solid var(--line); border-radius: 2px; cursor: zoom-in; background: #000; }
@@ -141,7 +152,7 @@ body.locked-view #invControls, body.locked-view #detail { display: none; }
 <body>
 <header>
   <div class="top">
-    <nav class="views"><a data-view="inventory">INVENTORY</a><a data-view="locked">LOCKED<span id="lockedCount"></span></a></nav>
+    <nav class="views"><a data-view="inventory">INVENTORY</a><a data-view="locked">LOCKED<span id="lockedCount"></span></a><a data-view="reader">READ ALOUD</a></nav>
     <div class="bits" title="Bits"><img id="bitsIcon" alt=""><span id="bits">-</span></div>
   </div>
   <div class="status"><div class="dot" id="dot"></div><span id="saved">connecting...</span></div>
@@ -248,15 +259,17 @@ async function poll() {
 }
 
 // --- views: Inventory / Locked ---------------------------------------------------------------
-let view = localStorage.getItem("tow2inv.view") === "locked" ? "locked" : "inventory";
+const VIEWS = ["inventory", "locked", "reader"];
+let view = VIEWS.includes(localStorage.getItem("tow2inv.view")) ? localStorage.getItem("tow2inv.view") : "inventory";
 let locked = null, lockedJson = "";
 const skillOf = (r) => r.startsWith("Trait:") ? "Traits" : r.replace(/\s+\d+$/, "");
 const levelOf = (r) => { const m = r.match(/(\d+)$/); return m ? +m[1] : 0; };
 
 function show() {
-  document.body.classList.toggle("locked-view", view === "locked");
+  document.body.classList.toggle("no-inv", view !== "inventory");
   document.querySelectorAll("nav.views a").forEach((a) => a.classList.toggle("on", a.dataset.view === view));
   if (view === "locked") renderLocked();
+  else if (view === "reader") { renderReader(); pollReader(false); }
   else if (state) render();
   else $("main").innerHTML = "";
 }
@@ -363,10 +376,44 @@ async function pollLocked(again = true) {
   if (again) setTimeout(pollLocked, 3000);
 }
 
+// --- Read aloud: play / pause for the separate reader -------------------------------------
+let reader = null, readerJson = "";
+
+function renderReader() {
+  if (!reader) { $("main").innerHTML = `<p class="hint">Loading...</p>`; return; }
+  if (!reader.running) {
+    $("main").innerHTML = `<div class="reader"><p class="hint">The read-aloud reader isn't running.</p></div>`;
+    return;
+  }
+  const playing = reader.state === "playing";
+  const what = playing ? "Reading" : reader.state === "paused" ? "Paused" : reader.text ? "Done" : "Nothing read yet";
+  const title = playing ? "Pause" : reader.state === "paused" ? "Resume" : "Read it again";
+  $("main").innerHTML = `<div class="reader"><div class="bar">` +
+    (reader.text ? `<button class="pp" title="${title}">${playing ? "&#10074;&#10074;" : "&#9654;"}</button>` : "") +
+    `<div><div class="what">${what}</div>` + (reader.time ? `<div class="when">${esc(reader.time)}</div>` : "") + `</div></div>` +
+    (reader.text ? `<div class="text">${esc(reader.text)}</div>` : "") + `</div>`;
+  const b = $("main").querySelector("button.pp");
+  if (b) b.onclick = async () => {
+    await fetch(playing ? "reader/pause" : "reader/play", { method: "POST", headers: { "X-TOW2": "1" } });
+    pollReader(false);
+  };
+}
+
+async function pollReader(again = true) {
+  if (view === "reader") {
+    try {
+      const text = await (await fetch("reader/state", { cache: "no-store" })).text();
+      if (text !== readerJson) { readerJson = text; reader = JSON.parse(text); renderReader(); }
+    } catch (e) { /* the inventory poll shows the connection state */ }
+  }
+  if (again) setTimeout(pollReader, 1000);
+}
+
 $("search").oninput = () => state && render();
 show();
 poll();
 pollLocked();
+pollReader();
 </script>
 </body>
 </html>

@@ -17,6 +17,7 @@ game's inventory.
 - Category filters and search; the window remembers its position and size.
 - **Locked** view: locks and checks you can't pass yet, picked up from your Steam screenshots (see
   below).
+- **Read aloud** view: play and pause for a separate read-aloud program (see below).
 
 It only reads files. Saves and the game install are never changed, and nothing is injected into
 the game.
@@ -60,6 +61,14 @@ F12 stays your normal screenshot key.
   installs the package itself when it is missing.
 - Not checked yet: dialogue checks. The app doesn't read skills from the save yet, so it can't
   tell you when a check opens up.
+
+### Read aloud
+
+The third view is a play / pause button and the text for a separate read-aloud program (not part
+of this repository). The app talks to it through a small local interface on 127.0.0.1:8773:
+`GET /state` returns `{"state": "playing" | "paused" | "idle", "text", "time", "shot"}`,
+`POST /play` resumes or reads the last text again, `POST /pause` pauses. Without that program the
+view says it isn't running.
 
 ### Rarity colours: mappings file
 

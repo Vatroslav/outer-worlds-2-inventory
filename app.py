@@ -12,6 +12,8 @@ How it works:
 - Locked view: locked.py reads new Steam screenshots in the background (/locked, /shot/<name>,
   POST /locked/remove, POST /locked/latest-save); worldmap.py adds the region map, shown only where
   the fog of war is lifted, with each entry's spot on it.
+- Read aloud view: play and pause for the separate read-aloud reader (/reader/state,
+  POST /reader/play, POST /reader/pause; see reader_call).
 
 Not shown (yet): prices, amounts of breakdown materials, weapon stats. Those are unversioned
 properties in the blueprints, not text.
@@ -392,6 +394,27 @@ def current_state():
         return _cache["state"], _cache["error"]
 
 
+# Read-aloud reader: a separate process (its own repo) with a local HTTP control interface. The
+# Read aloud view goes through this server: GET /state {state: playing|paused|idle, text, time,
+# shot}, POST /play (resume, or read the last text again), POST /pause.
+READER = "http://127.0.0.1:8773"
+
+
+def reader_call(method, path):
+    """(status, body) from the reader, or (None, None) when it isn't running."""
+    import urllib.error
+    import urllib.request
+
+    req = urllib.request.Request(READER + path, method=method, data=b"" if method == "POST" else None)
+    try:
+        with urllib.request.urlopen(req, timeout=2) as r:
+            return r.status, r.read()
+    except urllib.error.HTTPError as e:
+        return e.code, e.read()
+    except OSError:
+        return None, None
+
+
 class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *a, **k):
         super().__init__(*a, directory=str(ASSETS), **k)
@@ -411,6 +434,13 @@ class Handler(SimpleHTTPRequestHandler):
 
             body = json.dumps(worldmap.annotate(locked.state()), ensure_ascii=False).encode("utf-8")
             self._send(200, "application/json; charset=utf-8", body)
+        elif self.path.startswith("/reader/state"):
+            code, body = reader_call("GET", "/state")
+            if code == 200:
+                st = json.loads(body) | {"running": True}
+            else:
+                st = {"running": False}
+            self._send(200, "application/json; charset=utf-8", json.dumps(st, ensure_ascii=False).encode("utf-8"))
         elif self.path.startswith("/shot/"):
             name, _, query = self.path[len("/shot/") :].partition("?")
             f = locked.shot_file(name, thumb="thumb=1" in query)
@@ -428,6 +458,9 @@ class Handler(SimpleHTTPRequestHandler):
             name = self.rfile.read(int(self.headers.get("Content-Length", 0))).decode("utf-8")
             ok = actions[self.path](name)
             self._send(200 if ok else 404, "application/json", b"{}")
+        elif self.path in ("/reader/play", "/reader/pause") and self.headers.get("X-TOW2") == "1":
+            code, _body = reader_call("POST", self.path[len("/reader") :])
+            self._send(code or 503, "application/json", b"{}")
         else:
             self._send(404, "text/plain", b"not found")
 
