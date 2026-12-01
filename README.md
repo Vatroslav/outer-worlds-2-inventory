@@ -67,8 +67,9 @@ F12 stays your normal screenshot key.
 The third view is a play / pause button and the text for a separate read-aloud program (not part
 of this repository). The app talks to it through a small local interface on 127.0.0.1:8773:
 `GET /state` returns `{"state": "playing" | "paused" | "idle", "text", "time", "shot"}`,
-`POST /play` resumes or reads the last text again, `POST /pause` pauses. Without that program the
-view says it isn't running.
+`POST /play` resumes or reads the last text again, `POST /pause` pauses, and `POST /volume` with
+`{"volume": 0-100}` sets the volume (shown as a slider when `/state` carries `"volume"`). Without
+that program the view says it isn't running. `--reader=URL` points the app at another address.
 
 ### Rarity colours: mappings file
 

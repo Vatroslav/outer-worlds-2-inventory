@@ -112,6 +112,9 @@ body.no-inv #invControls, body.no-inv #detail { display: none; }
 .reader button.pp:hover { background: rgba(40, 70, 110, .9); }
 .reader .what { font-family: "TwCenCond"; font-size: 22px; letter-spacing: 1px; text-transform: uppercase; }
 .reader .when { color: var(--dim); font-size: 14px; }
+.reader .vol { display: flex; align-items: center; gap: 12px; margin-top: 18px; font-family: "TwCenCond"; font-size: 18px; letter-spacing: 1px; text-transform: uppercase; color: var(--dim); }
+.reader .vol input { flex: 0 1 320px; accent-color: var(--gold); }
+.reader .vol span { min-width: 34px; color: var(--text); }
 .reader .text { margin-top: 18px; font-size: 19px; line-height: 1.4; color: #dfe8f2; white-space: pre-line; }
 .hint { color: var(--dim); }
 .lk { display: flex; gap: 12px; align-items: center; padding: 8px 4px; border-bottom: 1px solid rgba(61, 94, 134, .3); }
@@ -386,9 +389,15 @@ async function pollLocked(again = true) {
 }
 
 // --- Read aloud: play / pause for the separate reader -------------------------------------
-let reader = null, readerJson = "";
+let reader = null, readerJson = "", sliding = false, volTimer = null;
+
+function sendVolume(v) {
+  fetch("reader/volume", { method: "POST", headers: { "X-TOW2": "1", "Content-Type": "application/json" },
+    body: JSON.stringify({ volume: +v }) });
+}
 
 function renderReader() {
+  if (sliding) return;  // don't rebuild the slider under the mouse
   if (!reader) { $("main").innerHTML = `<p class="hint">Loading...</p>`; return; }
   if (!reader.running) {
     $("main").innerHTML = `<div class="reader"><p class="hint">The read-aloud reader isn't running.</p></div>`;
@@ -400,7 +409,25 @@ function renderReader() {
   $("main").innerHTML = `<div class="reader"><div class="bar">` +
     (reader.text ? `<button class="pp" title="${title}">${playing ? "&#10074;&#10074;" : "&#9654;"}</button>` : "") +
     `<div><div class="what">${what}</div>` + (reader.time ? `<div class="when">${esc(reader.time)}</div>` : "") + `</div></div>` +
+    (reader.volume != null ? `<label class="vol">Volume <input type="range" min="0" max="100" step="1" value="${+reader.volume}">` +
+      `<span>${+reader.volume}</span></label>` : "") +
     (reader.text ? `<div class="text">${esc(reader.text)}</div>` : "") + `</div>`;
+  const vol = $("main").querySelector(".vol input");
+  if (vol) {
+    vol.onpointerdown = () => { sliding = true; };
+    vol.onpointerup = vol.onpointercancel = () => setTimeout(() => { sliding = false; }, 300);
+    vol.oninput = () => {
+      vol.nextElementSibling.textContent = vol.value;
+      clearTimeout(volTimer);
+      volTimer = setTimeout(() => sendVolume(vol.value), 120);  // heard while dragging
+    };
+    vol.onchange = () => {
+      clearTimeout(volTimer);
+      sendVolume(vol.value);
+      sliding = false;
+      setTimeout(() => pollReader(false), 200);
+    };
+  }
   const b = $("main").querySelector("button.pp");
   if (b) b.onclick = async () => {
     await fetch(playing ? "reader/pause" : "reader/play", { method: "POST", headers: { "X-TOW2": "1" } });

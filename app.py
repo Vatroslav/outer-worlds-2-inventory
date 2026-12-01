@@ -13,7 +13,7 @@ How it works:
   POST /locked/remove, POST /locked/latest-save); worldmap.py adds the region map, shown only where
   the fog of war is lifted, with each entry's spot on it.
 - Read aloud view: play and pause for the separate read-aloud reader (/reader/state,
-  POST /reader/play, POST /reader/pause; see reader_call).
+  POST /reader/play, POST /reader/pause, POST /reader/volume; see reader_call).
 
 Not shown (yet): prices, amounts of breakdown materials, weapon stats. Those are unversioned
 properties in the blueprints, not text.
@@ -397,15 +397,19 @@ def current_state():
 # Read-aloud reader: a separate process (its own repo) with a local HTTP control interface. The
 # Read aloud view goes through this server: GET /state {state: playing|paused|idle, text, time,
 # shot}, POST /play (resume, or read the last text again), POST /pause.
-READER = "http://127.0.0.1:8773"
+# POST /volume takes {"volume": 0-100}; /state carries "volume" too (readers without it show no slider).
+# --reader=URL points the app at another reader (tests).
+READER = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--reader=")), "http://127.0.0.1:8773")
 
 
-def reader_call(method, path):
+def reader_call(method, path, data=None):
     """(status, body) from the reader, or (None, None) when it isn't running."""
     import urllib.error
     import urllib.request
 
-    req = urllib.request.Request(READER + path, method=method, data=b"" if method == "POST" else None)
+    body = data if data is not None else (b"" if method == "POST" else None)
+    req = urllib.request.Request(READER + path, method=method, data=body,
+                                 headers={"Content-Type": "application/json"} if data else {})
     try:
         with urllib.request.urlopen(req, timeout=2) as r:
             return r.status, r.read()
@@ -460,6 +464,15 @@ class Handler(SimpleHTTPRequestHandler):
             self._send(200 if ok else 404, "application/json", b"{}")
         elif self.path in ("/reader/play", "/reader/pause") and self.headers.get("X-TOW2") == "1":
             code, _body = reader_call("POST", self.path[len("/reader") :])
+            self._send(code or 503, "application/json", b"{}")
+        elif self.path == "/reader/volume" and self.headers.get("X-TOW2") == "1":
+            try:
+                v = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))["volume"]
+                data = json.dumps({"volume": max(0, min(100, round(float(v))))}).encode()
+            except (ValueError, KeyError, TypeError):
+                self._send(400, "application/json", b"{}")
+                return
+            code, _body = reader_call("POST", "/volume", data)
             self._send(code or 503, "application/json", b"{}")
         else:
             self._send(404, "text/plain", b"not found")
