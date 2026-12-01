@@ -9,6 +9,8 @@ How it works:
   the game is part of this repository.
 - The page (index.html) asks /state every 1.5 s; the server re-reads the save only when the newest
   SaveGame.dat changes, i.e. when the game saves.
+- Locked view: locked.py reads new Steam screenshots in the background (/locked, /shot/<name>,
+  POST /locked/remove).
 
 Not shown (yet): prices, amounts of breakdown materials, weapon stats. Those are unversioned
 properties in the blueprints, not text.
@@ -28,6 +30,7 @@ import time
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import locked
 import save as ts
 
 ROOT = Path(__file__).resolve().parent
@@ -402,8 +405,27 @@ class Handler(SimpleHTTPRequestHandler):
             state, err = current_state()
             body = json.dumps({"state": state, "error": err}, ensure_ascii=False).encode("utf-8")
             self._send(200, "application/json; charset=utf-8", body)
+        elif self.path.startswith("/locked"):
+            body = json.dumps(locked.state(), ensure_ascii=False).encode("utf-8")
+            self._send(200, "application/json; charset=utf-8", body)
+        elif self.path.startswith("/shot/"):
+            name, _, query = self.path[len("/shot/") :].partition("?")
+            f = locked.shot_file(name, thumb="thumb=1" in query)
+            if f:
+                self._send(200, "image/png" if f.suffix == ".png" else "image/jpeg", f.read_bytes())
+            else:
+                self._send(404, "text/plain", b"not found")
         else:
             super().do_GET()
+
+    def do_POST(self):
+        # the custom header keeps other web pages from posting here (it would need a CORS preflight)
+        if self.path == "/locked/remove" and self.headers.get("X-TOW2") == "1":
+            name = self.rfile.read(int(self.headers.get("Content-Length", 0))).decode("utf-8")
+            ok = locked.remove(name)
+            self._send(200 if ok else 404, "application/json", b"{}")
+        else:
+            self._send(404, "text/plain", b"not found")
 
     def _send(self, code, ctype, body):
         self.send_response(code)
@@ -561,6 +583,7 @@ def watch(exes=GAME_EXES, window=True):
 
     srv, last_seen = None, 0.0
     note("watch start")
+    locked.start(note)
     while True:
         try:
             if running_exes() & exes:
@@ -591,6 +614,7 @@ def watch(exes=GAME_EXES, window=True):
 def main():
     if "--open" in sys.argv:
         export_ui()
+        locked.start()
         srv = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         window_main(keep=True)
@@ -610,6 +634,7 @@ def main():
     print(f"save {state['save']} ({state['saved']}): {len(state['items'])} stacks, {state['bits']} bits, "
           f"{state['hidden']} hidden (no icon)")
     if "--serve" in sys.argv:
+        locked.start()
         port = next((int(a.split("=", 1)[1]) for a in sys.argv if a.startswith("--port=")), PORT)
         srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)
         print(f"http://127.0.0.1:{port}/  (Ctrl+C to stop)")

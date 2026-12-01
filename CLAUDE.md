@@ -22,6 +22,10 @@ styled with tiles, icons and fonts extracted from the game install. Python, no b
 ## Where things are
 
 - Save format and parsing: `save.py` docstring. Game files: `game.py`, `iostore.py`.
+- Locked view (red requirements read from Steam screenshots with Windows OCR, paired with the
+  nearest save): `locked.py` docstring; data in `cache/locked.json`. Steam screenshots are only
+  read. Never send simulated keys or clicks to the game (a test elsewhere that simulated F8
+  reloaded Vatra's game).
 - Blueprint values (rarity, and the way to prices, weight, breakdown amounts): `props.py` with the
   usmap mappings from `usmap.py`; the `.usmap` (Nexus mod 103) lives in `cache/mappings/`, not in
   the repo. Every item CDO must read to exactly 4 bytes before its end, otherwise the layout is off.

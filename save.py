@@ -71,6 +71,14 @@ def position(p):
     return struct.unpack_from("<3d", p, 46)
 
 
+def map_code(p):
+    """Internal code of the map the player is on (e.g. 0201_PI): `<code>_AreaMusicData` in
+    Player.dat, one per save on the saves checked (2026-11-29, 2026-12-01). The game's own name for
+    the map is not read here."""
+    m = re.search(rb"([A-Za-z0-9_]+)_AreaMusicData", p)
+    return m.group(1).decode() if m else None
+
+
 def _records(p):
     for m in re.finditer(rb"\x05\x00\x00\x00CSHF\x00", p):
         _rid, _ver, _unk, ln = struct.unpack_from("<4I", p, m.start() + 9)

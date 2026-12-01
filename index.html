@@ -93,20 +93,46 @@ section h2 small { font-family: "TwCen"; font-size: 14px; color: var(--dim); let
 .mat { display: flex; align-items: center; gap: 4px; font-size: 15px; }
 .mat img { width: 34px; height: 34px; }
 .error { color: #ff9b8a; }
+nav.views { display: flex; gap: 26px; align-items: baseline; }
+nav.views a {
+  font-family: "OBSTOW", serif; font-size: 26px; letter-spacing: 3px; color: #6f8fb3; cursor: pointer;
+  user-select: none; padding-bottom: 3px; border-bottom: 2px solid transparent;
+}
+nav.views a:hover { color: #b9cde3; }
+nav.views a.on { color: #f2f5f9; border-bottom-color: rgba(230, 195, 106, .8); }
+nav.views a span { font-family: "TwCenCond"; font-size: 18px; letter-spacing: 0; color: var(--dim); margin-left: 4px; }
+body.locked-view #invControls, body.locked-view #detail { display: none; }
+.hint { color: var(--dim); }
+.lk { display: flex; gap: 12px; align-items: center; padding: 8px 4px; border-bottom: 1px solid rgba(61, 94, 134, .3); }
+.lk img.shot { flex: 0 0 auto; width: 200px; height: auto; border: 1px solid var(--line); border-radius: 2px; cursor: zoom-in; background: #000; }
+.lk .info { flex: 1; min-width: 0; }
+.lk .req { font-family: "TwCenCond"; font-size: 22px; color: #ff6a5c; letter-spacing: .5px; }
+.lk .alt { color: #c4d2e1; font-size: 15px; }
+.lk .where { color: var(--dim); font-size: 14px; margin-top: 3px; }
+.lk button {
+  font: 15px "TwCenCond"; text-transform: uppercase; letter-spacing: 1px; color: var(--dim); cursor: pointer;
+  background: rgba(20, 40, 66, .7); border: 1px solid var(--line); border-radius: 3px; padding: 4px 10px;
+}
+.lk button.sure { color: #ff9b8a; border-color: #c0503f; }
+#zoom { position: fixed; inset: 0; background: rgba(0, 0, 0, .88); display: none; align-items: center; justify-content: center; cursor: zoom-out; z-index: 10; }
+#zoom img { max-width: 98%; max-height: 98%; }
 </style>
 </head>
 <body>
 <header>
   <div class="top">
-    <h1>INVENTORY</h1>
+    <nav class="views"><a data-view="inventory">INVENTORY</a><a data-view="locked">LOCKED<span id="lockedCount"></span></a></nav>
     <div class="bits" title="Bits"><img id="bitsIcon" alt=""><span id="bits">-</span></div>
   </div>
   <div class="status"><div class="dot" id="dot"></div><span id="saved">connecting...</span></div>
-  <div class="filters" id="filters"></div>
-  <input class="search" id="search" placeholder="Search..." autocomplete="off">
+  <div id="invControls">
+    <div class="filters" id="filters"></div>
+    <input class="search" id="search" placeholder="Search..." autocomplete="off">
+  </div>
 </header>
 <main id="main"></main>
 <div class="detail" id="detail"><div class="hint">Click an item for details.</div></div>
+<div id="zoom"><img alt=""></div>
 <script>
 const $ = (id) => document.getElementById(id);
 const hiddenTabs = new Set(JSON.parse(localStorage.getItem("tow2inv.hidden") || "[]"));
@@ -192,7 +218,7 @@ async function poll() {
       prev = new Map(state.items.map((it) => [key(it), it.count]));
       $("bits").textContent = state.bits.toLocaleString("en-US");
       if (state.bits_icon) $("bitsIcon").src = state.bits_icon;
-      render(changed);
+      if (view === "inventory") render(changed);
     }
   } catch (e) {
     $("dot").classList.add("off");
@@ -200,8 +226,90 @@ async function poll() {
   if (state) $("saved").textContent = `Last save ${ago(mtime)} (${state.saved.slice(11)})`;
   setTimeout(poll, 1500);
 }
+
+// --- views: Inventory / Locked ---------------------------------------------------------------
+let view = localStorage.getItem("tow2inv.view") === "locked" ? "locked" : "inventory";
+let locked = null, lockedJson = "";
+const skillOf = (r) => r.startsWith("Trait:") ? "Traits" : r.replace(/\s+\d+$/, "");
+const levelOf = (r) => { const m = r.match(/(\d+)$/); return m ? +m[1] : 0; };
+
+function show() {
+  document.body.classList.toggle("locked-view", view === "locked");
+  document.querySelectorAll("nav.views a").forEach((a) => a.classList.toggle("on", a.dataset.view === view));
+  if (view === "locked") renderLocked();
+  else if (state) render();
+  else $("main").innerHTML = "";
+}
+document.querySelectorAll("nav.views a").forEach((a) => a.onclick = () => {
+  view = a.dataset.view;
+  localStorage.setItem("tow2inv.view", view);
+  show();
+});
+
+function renderLocked() {
+  if (!locked) { $("main").innerHTML = `<p class="hint">Loading...</p>`; return; }
+  let html = locked.error ? `<p class="error">${esc(locked.error)}</p>` : "";
+  if (!locked.entries.length) {
+    html += `<p class="hint">Nothing here yet. In the game, press F12 (Steam screenshot) at a lock or a check you can't pass yet: ` +
+      `every requirement shown in red lands here. A quicksave (F5) right after it pins the exact spot.</p>`;
+  }
+  const groups = new Map();
+  for (const e of locked.entries) for (const r of e.reqs) {
+    const s = skillOf(r);
+    if (!groups.has(s)) groups.set(s, []);
+    groups.get(s).push({ e, r });
+  }
+  const names = [...groups.keys()].sort((a, b) => (a === "Traits") - (b === "Traits") || a.localeCompare(b));
+  for (const s of names) {
+    const list = groups.get(s).sort((a, b) => levelOf(a.r) - levelOf(b.r) || a.e.time.localeCompare(b.e.time));
+    html += `<section><h2>${esc(s)} <small>${list.length}</small></h2><div class="divider"></div>`;
+    for (const { e, r } of list) {
+      const others = e.reqs.filter((x) => x !== r);
+      const where = !e.placed ? "finding the save..." : e.map || "map unknown (no save near that time)";
+      const shot = encodeURIComponent(e.shot);
+      html += `<div class="lk"><img class="shot" src="shot/${shot}?thumb=1" data-full="shot/${shot}" alt="">` +
+        `<div class="info"><div class="req">${esc(r)}</div>` +
+        (others.length ? `<div class="alt">or ${others.map(esc).join(" or ")}</div>` : "") +
+        `<div class="where">${esc(where)} &middot; ${esc(e.time.slice(0, 16))}</div></div>` +
+        `<button data-shot="${esc(e.shot)}">Remove</button></div>`;
+    }
+    html += `</section>`;
+  }
+  $("main").innerHTML = html;
+  $("main").querySelectorAll("img.shot").forEach((img) => img.onclick = () => {
+    $("zoom").querySelector("img").src = img.dataset.full;
+    $("zoom").style.display = "flex";
+  });
+  $("main").querySelectorAll(".lk button").forEach((b) => b.onclick = async () => {
+    if (!b.classList.contains("sure")) {
+      b.classList.add("sure"); b.textContent = "Sure?";
+      setTimeout(() => { b.classList.remove("sure"); b.textContent = "Remove"; }, 3000);
+      return;
+    }
+    await fetch("locked/remove", { method: "POST", headers: { "X-TOW2": "1" }, body: b.dataset.shot });
+    pollLocked(false);
+  });
+}
+$("zoom").onclick = () => ($("zoom").style.display = "none");
+document.addEventListener("keydown", (ev) => { if (ev.key === "Escape") $("zoom").style.display = "none"; });
+
+async function pollLocked(again = true) {
+  try {
+    const r = await fetch("locked", { cache: "no-store" });
+    const text = await r.text();
+    if (text !== lockedJson) {
+      lockedJson = text; locked = JSON.parse(text);
+      $("lockedCount").textContent = locked.entries.length || "";
+      if (view === "locked") renderLocked();
+    }
+  } catch (e) { /* the inventory poll shows the connection state */ }
+  if (again) setTimeout(pollLocked, 3000);
+}
+
 $("search").oninput = () => state && render();
+show();
 poll();
+pollLocked();
 </script>
 </body>
 </html>

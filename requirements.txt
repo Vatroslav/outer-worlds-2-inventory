@@ -1,3 +1,4 @@
 kraken-decompressor
 pillow
 pywebview
+winocr

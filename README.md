@@ -15,6 +15,8 @@ game's inventory.
   blue; mods on their orange grid tile). This needs the mappings file, see below. Items that are
   new or whose count changed glow briefly.
 - Category filters and search; the window remembers its position and size.
+- **Locked** view: locks and checks you can't pass yet, picked up from your Steam screenshots (see
+  below).
 
 It only reads files. Saves and the game install are never changed, and nothing is injected into
 the game.
@@ -23,7 +25,7 @@ the game.
 
 - Windows 10 or 11 with the WebView2 runtime (built into Windows 11).
 - The Outer Worlds 2 on Steam. Tested on game version 1.2.0.1.
-- Python 3.11 or newer, with `kraken-decompressor`, `pillow` and `pywebview`
+- Python 3.11 or newer, with `kraken-decompressor`, `pillow`, `pywebview` and `winocr`
   (`python -m pip install --user -r requirements.txt`; `start.bat` does this when they are missing).
 
 ## Use
@@ -37,6 +39,23 @@ the game.
 
 The first start extracts icons, tile art and fonts into `cache/` (git-ignored), and again after a
 game update.
+
+### Locked: checks to come back to
+
+When you find a lock or a check you can't pass yet, press F12 (Steam screenshot) while the prompt is
+on screen. The app reads every new Steam screenshot of the game with the Windows text recognition
+(OCR); when a requirement is shown in red ("Lockpick 3", "Medical 4", "Trait: ..."), the screenshot
+lands in the Locked view, grouped by skill and sorted by level. Other screenshots are ignored, so
+F12 stays your normal screenshot key.
+
+- Each entry shows the screenshot (click to enlarge), the other ways through that check, the map
+  (the game's internal code for now) and the time. "Remove" (click twice) hides an entry for good.
+- The map comes from the save closest in time to the screenshot. A quicksave (F5) right after F12
+  makes it exact.
+- Needs the Windows OCR language pack for English (en-US) and the `winocr` package; the app
+  installs the package itself when it is missing.
+- Not checked yet: dialogue checks. The app doesn't read skills from the save yet, so it can't
+  tell you when a check opens up.
 
 ### Rarity colours: mappings file
 
@@ -61,6 +80,8 @@ are binary blueprint properties, not text.
   and descriptions from the game text, icons from the item blueprints, textures and fonts.
 - `usmap.py` reads the mappings; `props.py` reads blueprint values with them (unversioned
   properties, following each item's parent blueprints up to its native class).
+- `locked.py` reads the game's Steam screenshots for red requirements (Windows OCR through
+  `winocr`) and pairs each with the nearest save.
 - `app.py` joins the two, serves `index.html` and runs the window (pywebview) and the game watcher.
 
 ## Notes
