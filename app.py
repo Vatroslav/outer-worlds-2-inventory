@@ -10,7 +10,7 @@ How it works:
 - The page (index.html) asks /state every 1.5 s; the server re-reads the save only when the newest
   SaveGame.dat changes, i.e. when the game saves.
 - Locked view: locked.py reads new Steam screenshots in the background (/locked, /shot/<name>,
-  POST /locked/remove).
+  POST /locked/remove, POST /locked/latest-save).
 
 Not shown (yet): prices, amounts of breakdown materials, weapon stats. Those are unversioned
 properties in the blueprints, not text.
@@ -420,9 +420,10 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_POST(self):
         # the custom header keeps other web pages from posting here (it would need a CORS preflight)
-        if self.path == "/locked/remove" and self.headers.get("X-TOW2") == "1":
+        actions = {"/locked/remove": locked.remove, "/locked/latest-save": locked.use_latest_save}
+        if self.path in actions and self.headers.get("X-TOW2") == "1":
             name = self.rfile.read(int(self.headers.get("Content-Length", 0))).decode("utf-8")
-            ok = locked.remove(name)
+            ok = actions[self.path](name)
             self._send(200 if ok else 404, "application/json", b"{}")
         else:
             self._send(404, "text/plain", b"not found")

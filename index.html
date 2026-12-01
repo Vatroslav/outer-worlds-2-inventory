@@ -114,6 +114,7 @@ body.locked-view #invControls, body.locked-view #detail { display: none; }
   background: rgba(20, 40, 66, .7); border: 1px solid var(--line); border-radius: 3px; padding: 4px 10px;
 }
 .lk button.sure { color: #ff9b8a; border-color: #c0503f; }
+.lk .acts { display: flex; flex-direction: column; gap: 6px; align-items: stretch; }
 #zoom { position: fixed; inset: 0; background: rgba(0, 0, 0, .88); display: none; align-items: center; justify-content: center; cursor: zoom-out; z-index: 10; }
 #zoom img { max-width: 98%; max-height: 98%; }
 </style>
@@ -265,13 +266,15 @@ function renderLocked() {
     html += `<section><h2>${esc(s)} <small>${list.length}</small></h2><div class="divider"></div>`;
     for (const { e, r } of list) {
       const others = e.reqs.filter((x) => x !== r);
-      const where = !e.placed ? "finding the save..." : e.map || "map unknown (no save near that time)";
+      const where = !e.placed ? "waiting for a save..." : e.map ? `${e.map} (${e.save})`
+        : e.save ? `map not in ${e.save}: quicksave, then "Use latest save"` : "no save near that time";
       const shot = encodeURIComponent(e.shot);
       html += `<div class="lk"><img class="shot" src="shot/${shot}?thumb=1" data-full="shot/${shot}" alt="">` +
         `<div class="info"><div class="req">${esc(r)}</div>` +
         (others.length ? `<div class="alt">or ${others.map(esc).join(" or ")}</div>` : "") +
         `<div class="where">${esc(where)} &middot; ${esc(e.time.slice(0, 16))}</div></div>` +
-        `<button data-shot="${esc(e.shot)}">Remove</button></div>`;
+        `<div class="acts"><button class="latest" data-shot="${esc(e.shot)}" title="Quicksave (F5) at that spot first">Use latest save</button>` +
+        `<button class="rm" data-shot="${esc(e.shot)}">Remove</button></div></div>`;
     }
     html += `</section>`;
   }
@@ -280,7 +283,12 @@ function renderLocked() {
     $("zoom").querySelector("img").src = img.dataset.full;
     $("zoom").style.display = "flex";
   });
-  $("main").querySelectorAll(".lk button").forEach((b) => b.onclick = async () => {
+  $("main").querySelectorAll(".lk button.latest").forEach((b) => b.onclick = async () => {
+    b.textContent = "Reading...";
+    await fetch("locked/latest-save", { method: "POST", headers: { "X-TOW2": "1" }, body: b.dataset.shot });
+    pollLocked(false);
+  });
+  $("main").querySelectorAll(".lk button.rm").forEach((b) => b.onclick = async () => {
     if (!b.classList.contains("sure")) {
       b.classList.add("sure"); b.textContent = "Sure?";
       setTimeout(() => { b.classList.remove("sure"); b.textContent = "Remove"; }, 3000);

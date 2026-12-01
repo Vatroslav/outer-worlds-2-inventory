@@ -50,8 +50,9 @@ F12 stays your normal screenshot key.
 
 - Each entry shows the screenshot (click to enlarge), the other ways through that check, the map
   (the game's internal code for now) and the time. "Remove" (click twice) hides an entry for good.
-- The map comes from the save closest in time to the screenshot. A quicksave (F5) right after F12
-  makes it exact.
+- The map comes from a save: a quicksave (F5) or manual save made within 90 seconds after F12 wins,
+  otherwise the save closest in time. Autosaves sometimes lack the map, so quicksave. "Use latest
+  save" on an entry takes your newest save instead: quicksave at the spot, then click it.
 - Needs the Windows OCR language pack for English (en-US) and the `winocr` package; the app
   installs the package itself when it is missing.
 - Not checked yet: dialogue checks. The app doesn't read skills from the save yet, so it can't

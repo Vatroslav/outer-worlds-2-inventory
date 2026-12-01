@@ -10,9 +10,12 @@ How it works:
   first real screenshot (2026-12-01) the two red requirement lines had 21-27 % red pixels, every
   other line 0 %. Screenshots without such a line are ignored, so F12 stays a normal screenshot key.
   Not checked yet: dialogue checks, and screenshots where the prompt sits on a red background.
-- Map and position come from the save closest in time to the screenshot (within SAVE_WINDOW). The
-  match waits until the screenshot is PLACE_AFTER seconds old, so a quicksave made right after F12
-  wins and makes the position exact. The map is the game's internal code (e.g. 0201_PI).
+- Map and position come from a save: a quicksave or manual save made within PLACE_AFTER seconds
+  after the screenshot wins (the match waits that long); otherwise the save closest in time (within
+  SAVE_WINDOW). The "Use latest save" button takes the newest save instead (after F5). The map is
+  the game's internal code (e.g. 0201_PI). Autosaves can lack it: on 2026-12-01 two autosaves made
+  around a door had no `_AreaMusicData` and positions near 0,0 (an interior, probably), while the
+  quicksave 33 s later had both.
 - Kept in cache/locked.json. A removed entry stays there marked removed, so a rescan doesn't bring
   it back. Screenshots are only read, never moved or changed.
 
@@ -38,7 +41,7 @@ SHOT_NAME = re.compile(r"^(\d{14})_\d+\.(?:jpg|png)$")
 REQ = re.compile(r"^(?:Trait:\s*\S.*|[A-Za-z][A-Za-z .'-]*?\s\d{1,3})$")
 RED_SHARE = 0.08
 SAVE_WINDOW = 600  # s
-PLACE_AFTER = 20  # s
+PLACE_AFTER = 90  # s
 
 _lock = threading.Lock()
 _status = {"error": None, "folders": 0}
@@ -102,19 +105,20 @@ def requirements(img):
     return out
 
 
-def nearest_save(t):
-    best = None
-    for f in ts.SAVES.glob("*/SaveGame.dat"):
-        dt = abs(f.stat().st_mtime - t)
-        if dt <= SAVE_WINDOW and (best is None or dt < best[0]):
-            best = (dt, f)
-    return best[1] if best else None
+def pick_save(t):
+    """A quicksave or manual save made up to PLACE_AFTER s after t, else the save closest to t."""
+    saves = [(f.stat().st_mtime - t, f) for f in ts.SAVES.glob("*/SaveGame.dat")]
+    after = [(dt, f) for dt, f in saves if 0 <= dt <= PLACE_AFTER and not f.parent.name.startswith("Autosave")]
+    if after:
+        return min(after, key=lambda x: x[0])[1]
+    near = [(abs(dt), f) for dt, f in saves if abs(dt) <= SAVE_WINDOW]
+    return min(near, key=lambda x: x[0])[1] if near else None
 
 
-def place(t):
-    f = nearest_save(t)
+def place(t, f=None):
+    f = f or pick_save(t)
     if f is None:
-        return {"map": None}
+        return {"map": None, "save": None}
     p = ts.player(ts.load(f))
     mt = f.stat().st_mtime
     return {
@@ -175,7 +179,7 @@ def scan():
 def state():
     with _lock:
         data = _load()
-    entries = [{k: e.get(k) for k in ("shot", "time", "reqs", "map", "save")} | {"placed": "map" in e}
+    entries = [{k: e.get(k) for k in ("shot", "time", "reqs", "map", "save", "save_offset")} | {"placed": "map" in e}
                for e in data["entries"] if not e.get("removed")]
     return {"entries": entries, "error": _status["error"], "folders": _status["folders"]}
 
@@ -190,6 +194,18 @@ def remove(name):
         if hit:
             _write(data)
     return hit
+
+
+def use_latest_save(name):
+    """Places an entry with the newest save (the player quicksaved for it)."""
+    with _lock:
+        data = _load()
+        e = next((e for e in data["entries"] if e["shot"] == name), None)
+        if e is None:
+            return False
+        e.update(place(e["t"], ts.latest_save()))
+        _write(data)
+    return True
 
 
 def shot_file(name, thumb=False):
