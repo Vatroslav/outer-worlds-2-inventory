@@ -38,7 +38,8 @@ APPID = "1449110"
 ROOT = Path(__file__).resolve().parent
 STORE = ROOT / "cache" / "locked.json"
 SHOT_NAME = re.compile(r"^(\d{14})_\d+\.(?:jpg|png)$")
-REQ = re.compile(r"^(?:Trait:\s*\S.*|[A-Za-z][A-Za-z .'-]*?\s\d{1,3})$")
+# skill names can carry punctuation: "Science! 3" (2026-12-01, it was missed before "!" was allowed)
+REQ = re.compile(r"^(?:Trait:\s*\S.*|[A-Za-z][A-Za-z .'!-]*?\s\d{1,3})$")
 RED_SHARE = 0.08
 SAVE_WINDOW = 600  # s
 PLACE_AFTER = 90  # s
