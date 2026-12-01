@@ -129,6 +129,8 @@ body.no-inv #invControls, body.no-inv #detail { display: none; }
 .lk .acts { display: flex; flex-direction: column; gap: 6px; align-items: stretch; }
 #zoom { position: fixed; inset: 0; background: rgba(0, 0, 0, .88); display: none; align-items: center; justify-content: center; cursor: zoom-out; z-index: 10; }
 #zoom > img { max-width: 98%; max-height: 98%; }
+h2.toggle { cursor: pointer; user-select: none; }
+h2.toggle:hover { color: #fff; }
 .mapbox { position: relative; margin: 6px auto 4px; cursor: zoom-in; }
 #zoom .mapbox { cursor: zoom-out; }
 .mapbox img { width: 100%; display: block; border: 1px solid var(--line); border-radius: 2px; }
@@ -281,6 +283,7 @@ document.querySelectorAll("nav.views a").forEach((a) => a.onclick = () => {
 
 const MINI = 0.7;  // mini map scale: 1 px of the region map is about 1 m
 let num = new Map();
+const openMaps = new Set();  // region maps expanded on top of Locked; collapsed by default (Vatra)
 
 // Region map with every entry's spot; hl = the entry to highlight, vh = height cap in vh.
 function mapHtml(code, hl, vh, cap) {
@@ -303,8 +306,10 @@ function renderLocked() {
   let html = locked.error ? `<p class="error">${esc(locked.error)}</p>` : "";
   if (locked.map_error) html += `<p class="hint">Map not available: ${esc(locked.map_error)}</p>`;
   for (const code of Object.keys(locked.maps || {})) {
-    html += `<section><h2>Map <small>${esc(code)}, only the parts you've explored</small></h2><div class="divider"></div>` +
-      mapHtml(code, null, 45, "100%") + `</section>`;
+    const open = openMaps.has(code);
+    html += `<section><h2 class="toggle" data-map="${esc(code)}">${open ? "&#9662;" : "&#9656;"} Map ` +
+      `<small>${esc(code)}, only the parts you've explored${open ? "" : ", click to show"}</small></h2><div class="divider"></div>` +
+      (open ? mapHtml(code, null, 45, "100%") : "") + `</section>`;
   }
   if (!locked.entries.length) {
     html += `<p class="hint">Nothing here yet. In the game, press F12 (Steam screenshot) at a lock or a check you can't pass yet: ` +
@@ -345,6 +350,10 @@ function renderLocked() {
   });
   $("main").querySelectorAll(".mini").forEach((d) => d.onclick = () => openMap(d.dataset.map, d.dataset.shot));
   $("main").querySelectorAll(".mapbox").forEach((d) => d.onclick = () => openMap(d.dataset.map, null));
+  $("main").querySelectorAll("h2.toggle").forEach((h) => h.onclick = () => {
+    openMaps.has(h.dataset.map) ? openMaps.delete(h.dataset.map) : openMaps.add(h.dataset.map);
+    renderLocked();
+  });
   $("main").querySelectorAll(".lk button.latest").forEach((b) => b.onclick = async () => {
     b.textContent = "Reading...";
     await fetch("locked/latest-save", { method: "POST", headers: { "X-TOW2": "1" }, body: b.dataset.shot });
