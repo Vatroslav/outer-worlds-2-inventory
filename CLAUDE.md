@@ -23,7 +23,9 @@ styled with tiles, icons and fonts extracted from the game install. Python, no b
 
 - Save format and parsing: `save.py` docstring. Game files: `game.py`, `iostore.py`.
 - Locked view (red requirements read from Steam screenshots with Windows OCR, paired with the
-  nearest save): `locked.py` docstring; data in `cache/locked.json`. Steam screenshots are only
+  nearest save): `locked.py` docstring; data in `cache/locked.json`. Region map, its bounds and the
+  fog of war: `worldmap.py` docstring; the full map image (`cache/assets/maps/<code>.png`) shows
+  unexplored places and must never be shown or described to Vatra, only the fogged crop. Steam screenshots are only
   read. Never send simulated keys or clicks to the game (a test elsewhere that simulated F8
   reloaded Vatra's game).
 - Blueprint values (rarity, and the way to prices, weight, breakdown amounts): `props.py` with the

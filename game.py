@@ -124,6 +124,13 @@ def package_bytes(game_path):
     return None if i is None else s.read_chunk(i)
 
 
+def bulk_bytes(game_path):
+    """The .ubulk next to a package (texture data stored outside it), or None."""
+    s = store()
+    i = _lower.get("../../../arkansas/content/" + game_path[len("/Game/") :].lower() + ".ubulk")
+    return None if i is None else s.read_chunk(i)
+
+
 # --- text -------------------------------------------------------------------------------
 
 _TEXT_REC = re.compile(rb"(?=(.{4})\x00\x09\1(.{4}))", re.S)

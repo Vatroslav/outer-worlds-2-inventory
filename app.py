@@ -10,7 +10,8 @@ How it works:
 - The page (index.html) asks /state every 1.5 s; the server re-reads the save only when the newest
   SaveGame.dat changes, i.e. when the game saves.
 - Locked view: locked.py reads new Steam screenshots in the background (/locked, /shot/<name>,
-  POST /locked/remove, POST /locked/latest-save).
+  POST /locked/remove, POST /locked/latest-save); worldmap.py adds the region map, shown only where
+  the fog of war is lifted, with each entry's spot on it.
 
 Not shown (yet): prices, amounts of breakdown materials, weapon stats. Those are unversioned
 properties in the blueprints, not text.
@@ -406,7 +407,9 @@ class Handler(SimpleHTTPRequestHandler):
             body = json.dumps({"state": state, "error": err}, ensure_ascii=False).encode("utf-8")
             self._send(200, "application/json; charset=utf-8", body)
         elif self.path.startswith("/locked"):
-            body = json.dumps(locked.state(), ensure_ascii=False).encode("utf-8")
+            import worldmap
+
+            body = json.dumps(worldmap.annotate(locked.state()), ensure_ascii=False).encode("utf-8")
             self._send(200, "application/json; charset=utf-8", body)
         elif self.path.startswith("/shot/"):
             name, _, query = self.path[len("/shot/") :].partition("?")

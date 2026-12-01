@@ -48,8 +48,11 @@ on screen. The app reads every new Steam screenshot of the game with the Windows
 lands in the Locked view, grouped by skill and sorted by level. Other screenshots are ignored, so
 F12 stays your normal screenshot key.
 
-- Each entry shows the screenshot (click to enlarge), the other ways through that check, the map
-  (the game's internal code for now) and the time. "Remove" (click twice) hides an entry for good.
+- Each entry shows the screenshot (click to enlarge), a small map around the spot, the other ways
+  through that check, the map code and the time. "Remove" (click twice) hides an entry for good.
+- On top, the region map with every entry numbered; click a map to enlarge it. The map is the
+  game's own map image, shown only where the fog of war in your newest save is lifted, so it shows
+  nothing you haven't explored. Needs the mappings file (see below).
 - The map comes from a save: a quicksave (F5) or manual save made within 90 seconds after F12 wins,
   otherwise the save closest in time. Autosaves sometimes lack the map, so quicksave. "Use latest
   save" on an entry takes your newest save instead: quicksave at the spot, then click it.
@@ -82,7 +85,8 @@ are binary blueprint properties, not text.
 - `usmap.py` reads the mappings; `props.py` reads blueprint values with them (unversioned
   properties, following each item's parent blueprints up to its native class).
 - `locked.py` reads the game's Steam screenshots for red requirements (Windows OCR through
-  `winocr`) and pairs each with the nearest save.
+  `winocr`) and pairs each with the nearest save. `worldmap.py` rebuilds the region map from the
+  game's virtual texture, reads the map bounds and the save's fog of war, and places the entries.
 - `app.py` joins the two, serves `index.html` and runs the window (pywebview) and the game watcher.
 
 ## Notes

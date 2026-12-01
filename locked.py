@@ -179,7 +179,7 @@ def scan():
 def state():
     with _lock:
         data = _load()
-    entries = [{k: e.get(k) for k in ("shot", "time", "reqs", "map", "save", "save_offset")} | {"placed": "map" in e}
+    entries = [{k: e.get(k) for k in ("shot", "time", "reqs", "map", "pos", "save", "save_offset")} | {"placed": "map" in e}
                for e in data["entries"] if not e.get("removed")]
     return {"entries": entries, "error": _status["error"], "folders": _status["folders"]}
 

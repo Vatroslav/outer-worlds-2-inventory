@@ -105,7 +105,8 @@ body.locked-view #invControls, body.locked-view #detail { display: none; }
 .hint { color: var(--dim); }
 .lk { display: flex; gap: 12px; align-items: center; padding: 8px 4px; border-bottom: 1px solid rgba(61, 94, 134, .3); }
 .lk img.shot { flex: 0 0 auto; width: 200px; height: auto; border: 1px solid var(--line); border-radius: 2px; cursor: zoom-in; background: #000; }
-.lk .info { flex: 1; min-width: 0; }
+.lk { flex-wrap: wrap; }
+.lk .info { flex: 1; min-width: 170px; }
 .lk .req { font-family: "TwCenCond"; font-size: 22px; color: #ff6a5c; letter-spacing: .5px; }
 .lk .alt { color: #c4d2e1; font-size: 15px; }
 .lk .where { color: var(--dim); font-size: 14px; margin-top: 3px; }
@@ -116,7 +117,25 @@ body.locked-view #invControls, body.locked-view #detail { display: none; }
 .lk button.sure { color: #ff9b8a; border-color: #c0503f; }
 .lk .acts { display: flex; flex-direction: column; gap: 6px; align-items: stretch; }
 #zoom { position: fixed; inset: 0; background: rgba(0, 0, 0, .88); display: none; align-items: center; justify-content: center; cursor: zoom-out; z-index: 10; }
-#zoom img { max-width: 98%; max-height: 98%; }
+#zoom > img { max-width: 98%; max-height: 98%; }
+.mapbox { position: relative; margin: 6px auto 4px; cursor: zoom-in; }
+#zoom .mapbox { cursor: zoom-out; }
+.mapbox img { width: 100%; display: block; border: 1px solid var(--line); border-radius: 2px; }
+.pin {
+  position: absolute; width: 22px; height: 22px; margin: -11px 0 0 -11px; border-radius: 50%;
+  background: #ff5a46; border: 2px solid #fff; color: #fff; font: 14px/18px "TwCenCond"; text-align: center;
+  box-shadow: 0 0 6px #000; pointer-events: none;
+}
+.pin.hl { background: #ffd34a; color: #000; transform: scale(1.5); z-index: 2; }
+.lk .mini {
+  flex: 0 0 auto; width: 160px; height: 120px; position: relative; border: 1px solid var(--line); border-radius: 2px;
+  background-color: #070c16; background-repeat: no-repeat; cursor: zoom-in;
+}
+.lk .mini .pin { left: 50%; top: 50%; }
+.lk .num {
+  display: inline-block; min-width: 22px; height: 22px; margin-right: 6px; border-radius: 50%; background: #ff5a46;
+  color: #fff; font: 14px/22px "TwCenCond"; text-align: center; vertical-align: 3px;
+}
 </style>
 </head>
 <body>
@@ -133,7 +152,7 @@ body.locked-view #invControls, body.locked-view #detail { display: none; }
 </header>
 <main id="main"></main>
 <div class="detail" id="detail"><div class="hint">Click an item for details.</div></div>
-<div id="zoom"><img alt=""></div>
+<div id="zoom"></div>
 <script>
 const $ = (id) => document.getElementById(id);
 const hiddenTabs = new Set(JSON.parse(localStorage.getItem("tow2inv.hidden") || "[]"));
@@ -247,9 +266,33 @@ document.querySelectorAll("nav.views a").forEach((a) => a.onclick = () => {
   show();
 });
 
+const MINI = 0.7;  // mini map scale: 1 px of the region map is about 1 m
+let num = new Map();
+
+// Region map with every entry's spot; hl = the entry to highlight, vh = height cap in vh.
+function mapHtml(code, hl, vh, cap) {
+  const m = locked.maps && locked.maps[code];
+  if (!m) return "";
+  const pins = locked.entries.filter((e) => e.map === code && e.mx != null).map((e) =>
+    `<div class="pin ${e.shot === hl ? "hl" : ""}" style="left:${(e.mx / m.w * 100).toFixed(2)}%;top:${(e.my / m.h * 100).toFixed(2)}%">${num.get(e.shot)}</div>`).join("");
+  return `<div class="mapbox" data-map="${esc(code)}" style="width:min(${cap}, ${(vh * m.w / m.h).toFixed(1)}vh)">` +
+    `<img src="${esc(m.img)}" alt="">${pins}</div>`;
+}
+
+function openMap(code, shot) {
+  $("zoom").innerHTML = mapHtml(code, shot, 96, "96%");
+  $("zoom").style.display = "flex";
+}
+
 function renderLocked() {
   if (!locked) { $("main").innerHTML = `<p class="hint">Loading...</p>`; return; }
+  num = new Map([...locked.entries].sort((a, b) => a.time.localeCompare(b.time)).map((e, i) => [e.shot, i + 1]));
   let html = locked.error ? `<p class="error">${esc(locked.error)}</p>` : "";
+  if (locked.map_error) html += `<p class="hint">Map not available: ${esc(locked.map_error)}</p>`;
+  for (const code of Object.keys(locked.maps || {})) {
+    html += `<section><h2>Map <small>${esc(code)}, only the parts you've explored</small></h2><div class="divider"></div>` +
+      mapHtml(code, null, 45, "100%") + `</section>`;
+  }
   if (!locked.entries.length) {
     html += `<p class="hint">Nothing here yet. In the game, press F12 (Steam screenshot) at a lock or a check you can't pass yet: ` +
       `every requirement shown in red lands here. A quicksave (F5) right after it pins the exact spot.</p>`;
@@ -269,8 +312,12 @@ function renderLocked() {
       const where = !e.placed ? "waiting for a save..." : e.map ? `${e.map} (${e.save})`
         : e.save ? `map not in ${e.save}: quicksave, then "Use latest save"` : "no save near that time";
       const shot = encodeURIComponent(e.shot);
-      html += `<div class="lk"><img class="shot" src="shot/${shot}?thumb=1" data-full="shot/${shot}" alt="">` +
-        `<div class="info"><div class="req">${esc(r)}</div>` +
+      const m = e.mx != null && locked.maps && locked.maps[e.map];
+      const mini = m ? `<div class="mini" data-map="${esc(e.map)}" data-shot="${esc(e.shot)}" style="background-image:url('${esc(m.img)}');` +
+        `background-size:${Math.round(m.w * MINI)}px ${Math.round(m.h * MINI)}px;` +
+        `background-position:${Math.round(80 - e.mx * MINI)}px ${Math.round(60 - e.my * MINI)}px"><div class="pin">${num.get(e.shot)}</div></div>` : "";
+      html += `<div class="lk"><img class="shot" src="shot/${shot}?thumb=1" data-full="shot/${shot}" alt="">${mini}` +
+        `<div class="info"><div class="req"><span class="num">${num.get(e.shot)}</span>${esc(r)}</div>` +
         (others.length ? `<div class="alt">or ${others.map(esc).join(" or ")}</div>` : "") +
         `<div class="where">${esc(where)} &middot; ${esc(e.time.slice(0, 16))}</div></div>` +
         `<div class="acts"><button class="latest" data-shot="${esc(e.shot)}" title="Quicksave (F5) at that spot first">Use latest save</button>` +
@@ -280,9 +327,11 @@ function renderLocked() {
   }
   $("main").innerHTML = html;
   $("main").querySelectorAll("img.shot").forEach((img) => img.onclick = () => {
-    $("zoom").querySelector("img").src = img.dataset.full;
+    $("zoom").innerHTML = `<img src="${esc(img.dataset.full)}" alt="">`;
     $("zoom").style.display = "flex";
   });
+  $("main").querySelectorAll(".mini").forEach((d) => d.onclick = () => openMap(d.dataset.map, d.dataset.shot));
+  $("main").querySelectorAll(".mapbox").forEach((d) => d.onclick = () => openMap(d.dataset.map, null));
   $("main").querySelectorAll(".lk button.latest").forEach((b) => b.onclick = async () => {
     b.textContent = "Reading...";
     await fetch("locked/latest-save", { method: "POST", headers: { "X-TOW2": "1" }, body: b.dataset.shot });
