@@ -10,7 +10,9 @@ styled with tiles, icons and fonts extracted from the game install. Python, no b
   unless Vatra mentioned them first or they are items he already has. Internal names from game
   files stay out of chat.
 - Repo content (code, README, commits) is in English. Chat with Vatra is in Croatian.
-- Read-only: never write to the game install or the save folder.
+- Read-only: never write to the game install or the save folder. Copies of saves live in
+  `save-backups/` (`backup.py`, git-ignored); never delete them, and put one back into the save
+  folder only on Vatra's yes, with the game closed.
 - Nothing from the game goes into the repo (icons, textures, fonts, text dumps). Everything
   extracted lives in `cache/` (git-ignored).
 - Writing outside `~/github` needs Vatra's explicit yes each time (Windows Startup, desktop

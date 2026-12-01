@@ -14,6 +14,7 @@ How it works:
   the fog of war is lifted, with each entry's spot on it.
 - Read aloud view: play and pause for the separate read-aloud reader (/reader/state,
   POST /reader/play, POST /reader/pause, POST /reader/volume; see reader_call).
+- Save backups: backup.py copies every new save into save-backups/ (watcher and --open).
 
 Not shown (yet): prices, amounts of breakdown materials, weapon stats. Those are unversioned
 properties in the blueprints, not text.
@@ -33,6 +34,7 @@ import time
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import backup
 import locked
 import save as ts
 
@@ -634,6 +636,7 @@ def watch(exes=GAME_EXES, window=True):
     srv, last_seen = None, 0.0
     note("watch start")
     locked.start(note)
+    backup.start(note)
     while True:
         try:
             if running_exes() & exes:
@@ -665,6 +668,7 @@ def main():
     if "--open" in sys.argv:
         export_ui()
         locked.start()
+        backup.start()
         srv = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         window_main(keep=True)

@@ -1,3 +1,5 @@
 # everything extracted from the game and local state (icons, tile art, fonts, item data, window)
 cache/
 __pycache__/
+# copies of your saves (backup.py)
+save-backups/

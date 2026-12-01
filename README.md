@@ -18,6 +18,7 @@ game's inventory.
 - **Locked** view: locks and checks you can't pass yet, picked up from your Steam screenshots (see
   below).
 - **Read aloud** view: play and pause for a separate read-aloud program (see below).
+- **Save backups**: every save the game writes is copied into `save-backups/` (see below).
 
 It only reads files. Saves and the game install are never changed, and nothing is injected into
 the game.
@@ -71,6 +72,19 @@ of this repository). The app talks to it through a small local interface on 127.
 `{"volume": 0-100}` sets the volume (shown as a slider when `/state` carries `"volume"`). Without
 that program the view says it isn't running. `--reader=URL` points the app at another address.
 
+### Save backups
+
+The game deletes saves without the Recycle Bin, overwrites its three autosave and three quicksave
+slots in turn, and Steam Cloud follows the local folder when the game exits. So the watcher (and
+`--open`) copies every new version of every save into `save-backups/` (git-ignored), one folder per
+copy named `<date> <time> <slot>` after the time the game wrote it. A save is copied once it has
+been unchanged for 5 seconds; nothing in `save-backups/` is overwritten or removed, so the folder
+keeps growing (about 0.7 MB per copy). `python backup.py` makes the copies once and prints the
+total.
+
+To put a save back, close the game and copy the files of a backup folder into a slot folder of the
+same name in `%USERPROFILE%\Saved Games\TheOuterWorlds2\` (the last part of the backup's name).
+
 ### Rarity colours: mappings file
 
 Item rarity is a blueprint value stored without names. To read it, the app needs the game's
@@ -97,6 +111,7 @@ are binary blueprint properties, not text.
 - `locked.py` reads the game's Steam screenshots for red requirements (Windows OCR through
   `winocr`) and pairs each with the nearest save. `worldmap.py` rebuilds the region map from the
   game's virtual texture, reads the map bounds and the save's fog of war, and places the entries.
+- `backup.py` copies new saves into `save-backups/`.
 - `app.py` joins the two, serves `index.html` and runs the window (pywebview) and the game watcher.
 
 ## Notes
