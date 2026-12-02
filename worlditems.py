@@ -24,8 +24,9 @@ From the newest save:
   (see hidden): a picked-up quest pickup, or one that isn't out in the world (yet). Items whose
   pickup or container is destroyed, hidden or switched off are left out. An actor in none of
   these hasn't been touched.
-- Items in containers count as taken when the item is in the inventory now or in any copy in
-  save-backups/ (container contents in the save are not decoded yet).
+- Items in containers count as taken when the container has no stack left in the save (see
+  emptied), or when the item is in the inventory now or in any copy in save-backups/. Which item
+  a saved container entry is, isn't decoded yet.
 - Explored: the item's spot is lifted in the fog of war. Inside the bounds of a sub-floor (town,
   cave, building) only that floor's fog counts, so a cave under explored ground stays hidden.
 
@@ -310,6 +311,29 @@ def destroyed(lvl):
     return set()
 
 
+INV_BLOCK = re.compile(rb"CSHF\x00.{16}\x01\x02\x0b(.{4})", re.S)
+ENTRY = re.compile(rb"\x02\x00\x00\x00\x01\x00\x00\x00.{4}(\x01?)\x01\x0b\x01\x00", re.S)
+
+
+def emptied(lvl):
+    """GUIDs of containers (chests, bodies) the player has taken the loose items from: the record
+    holds an inventory block (`01 02 0b` [u32 count] + entries as in Player.dat, byte +63 = kind,
+    1 = stack) with no stack left, only gear. Checked 2026-12-02 on a body whose two default stacks
+    (a quest item and a drug) were taken between two saves: the block went from 2 stacks + 2 gear to
+    2 gear. A container without the block hasn't been opened. Taking only some stacks isn't seen."""
+    out = set()
+    for m in RECORD.finditer(lvl):
+        (size,) = struct.unpack("<I", m.group(2))
+        st, end = m.start() + 24, m.start() + 24 + size
+        b = INV_BLOCK.search(lvl, st, end)
+        if b is None:
+            continue
+        kinds = [lvl[e.start() + 63 + len(e.group(1))] for e in ENTRY.finditer(lvl, b.end(), end)]
+        if 1 not in kinds:
+            out.add(m.group(1))
+    return out
+
+
 def gone(d, code):
     """GUIDs of actors that can't be found in the world now: destroyed, hidden, or switched off
     (state 0)."""
@@ -362,6 +386,7 @@ def visible(code, d):
     """Items still in the world and on explored ground: [{pos, cat, where}] (no names)."""
     items = static(code)
     off = gone(d, code)
+    empty = emptied(_level(d, code))
     had = ever_had(d) if any(i["where"] == "container" for i in items) else set()
     seen = Explored(d, code)
     out = []
@@ -370,7 +395,7 @@ def visible(code, d):
             continue
         if it["guid"] in off:  # the pickup, or the container the item is in
             continue
-        if it["where"] == "container" and it["item"] in had:
+        if it["where"] == "container" and (it["item"] in had or it["guid"] in empty):
             continue
         x, y, _z = it["pos"]
         if seen(x, y):
