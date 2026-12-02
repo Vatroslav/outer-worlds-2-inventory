@@ -36,7 +36,8 @@ TYPES = [
 
 class Mappings:
     def __init__(self, path):
-        b = Path(path).read_bytes()
+        self.path = Path(path)
+        b = self.path.read_bytes()
         magic, ver = struct.unpack_from("<HB", b, 0)
         if magic != 0x30C4:
             raise ValueError("not a usmap file")

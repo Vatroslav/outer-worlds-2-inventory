@@ -163,9 +163,13 @@ def item_info(path, depth=0):
 
 
 def item_db(paths):
-    """cache/items.json: {path: info}; only missing items are read, all again after a game update."""
+    """cache/items.json: {path: info}; only missing items are read, all again after a game update
+    or a new mappings file (an item whose rarity could not be read with the old one gets another try)."""
+    import usmap
+
     f = CACHE / "items.json"
-    ver = tg().game_version()
+    m = usmap.mappings()
+    ver = f"{tg().game_version()}|{m.path.name if m else ''}"
     db = {}
     if f.exists():
         old = json.loads(f.read_text(encoding="utf-8"))
@@ -179,9 +183,7 @@ def item_db(paths):
             if m not in db:
                 db[m] = item_info(m)
     # rarity needs the usmap mappings; read once they are there (None = could not be read)
-    import usmap
-
-    no_rarity = [p for p in paths if "rarity" not in db[p]] if usmap.mappings() else []
+    no_rarity = [p for p in paths if "rarity" not in db[p]] if m else []
     if no_rarity:
         import props
 

@@ -2,8 +2,11 @@
 
 Nothing in the game folder is ever changed.
 
-- Packages: `Arkansas-Windows.utoc/.ucas` (blueprints, textures, text), via iostore.py.
-- Fonts and other raw files: the legacy `Arkansas-Windows.pak` (v11, unencrypted index,
+- Packages: the IoStore containers `*-Windows.utoc/.ucas` (blueprints, textures, text), via
+  iostore.py, seen as one. Up to 1.2.0.1 that was a single `Arkansas-Windows.utoc`; patch 2.1.0
+  (2026-12-02) split the game into `pakchunk0-Windows` and `pakchunk1-Windows` (same format, no
+  path in both). `global.utoc` (script objects) and mods in `~mods` are not part of it.
+- Fonts and other raw files: the legacy `*-Windows.pak` files (v11, unencrypted index,
   Oodle-compressed blocks).
 - Text: `/Game/Exported/BaseGame/Localized/enus/Text/Text_enus` holds records
   `[u32 id] 00 09 [u32 id][i32 len][text]`, several tables back to back. Items are in the table
@@ -75,10 +78,19 @@ GAME, MANIFEST = find_game()
 PAKS = GAME / "Arkansas" / "Content" / "Paks"
 
 
+def containers():
+    """The game's IoStore TOCs, in name order (not global.utoc, not mods)."""
+    found = sorted(PAKS.glob("*-Windows.utoc"))
+    if not found:
+        raise FileNotFoundError(f"no *-Windows.utoc in {PAKS}")
+    return found
+
+
 def game_version():
     m = re.search(r'"buildid"\s+"(\d+)"', MANIFEST.read_text(encoding="utf-8", errors="replace"))
-    st = (PAKS / "Arkansas-Windows.utoc").stat()
-    return f"{m.group(1) if m else '?'}-{st.st_size}-{int(st.st_mtime)}"
+    sts = [u.stat() for u in containers()]
+    size, mtime = sum(st.st_size for st in sts), max(int(st.st_mtime) for st in sts)
+    return f"{m.group(1) if m else '?'}-{size}-{mtime}"
 
 
 def disk_cache(fn):
@@ -104,6 +116,22 @@ def disk_cache(fn):
     return wrapper
 
 
+class Containers:
+    """Several IoStore containers seen as one: `files` maps a path to an opaque chunk reference
+    (container, index) that `read_chunk` takes, like a single IoStore's path -> index."""
+
+    def __init__(self, utocs):
+        self.stores = [IoStore(u) for u in utocs]
+        self.files = {}
+        for n, s in enumerate(self.stores):
+            for k, i in s.files.items():
+                self.files.setdefault(k, (n, i))
+
+    def read_chunk(self, ref):
+        n, i = ref
+        return self.stores[n].read_chunk(i)
+
+
 _store = None
 _lower = None
 
@@ -111,7 +139,7 @@ _lower = None
 def store():
     global _store, _lower
     if _store is None:
-        _store = IoStore(PAKS / "Arkansas-Windows.utoc")
+        _store = Containers(containers())
         _lower = {k.lower(): v for k, v in _store.files.items()}
     return _store
 
@@ -245,8 +273,17 @@ def _decode_entry(enc, off):
 
 @disk_cache
 def pak_index():
-    """{path: entry} for the files in Arkansas-Windows.pak."""
-    with open(PAKS / "Arkansas-Windows.pak", "rb") as f:
+    """{path: (pak file name, entry)} for the files in the game's *-Windows.pak files."""
+    out = {}
+    for pak in sorted(PAKS.glob("*-Windows.pak")):
+        for path, entry in _pak_entries(pak).items():
+            out.setdefault(path, (pak.name, entry))
+    return out
+
+
+def _pak_entries(pak):
+    """{path: entry} for one legacy .pak."""
+    with open(pak, "rb") as f:
         f.seek(0, 2)
         f.seek(f.tell() - 221)
         foot = f.read(221)
@@ -288,9 +325,9 @@ def pak_index():
 
 def pak_file(path):
     """Contents of a file in the pak; each entry starts with its own header before the data."""
-    offset, usize, comp, blocks, block_size = pak_index()[path]
+    pak, (offset, usize, comp, blocks, block_size) = pak_index()[path]
     head = 53 + (4 + 16 * len(blocks) if comp else 0)
-    with open(PAKS / "Arkansas-Windows.pak", "rb") as f:
+    with open(PAKS / pak, "rb") as f:
         f.seek(offset + head)
         if not comp:
             return f.read(usize)
