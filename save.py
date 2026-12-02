@@ -79,6 +79,23 @@ def map_code(p):
     return m.group(1).decode() if m else None
 
 
+def region(d):
+    """Map code of a whole save: map_code(Player.dat), else the persistent level named in
+    LevelRefs.dat without its _P. The autosave after a fast travel has no area music data
+    (2026-12-02: 8 of 90 saves, all autosaves, with valid positions); where both exist they agree
+    except on 2 intro-ship saves (music 0502_PlayerShip, level 0501_PS_Intro_P)."""
+    code = map_code(player(d))
+    if code:
+        return code
+    e = entries(d)
+    if "LevelRefs.dat" in e:
+        st, sz = e["LevelRefs.dat"]
+        m = re.search(rb"/Game/Maps/[A-Za-z0-9_/]+/([A-Za-z0-9_]+?)(?:_P)?\x00", d[st : st + sz])
+        if m:
+            return m.group(1).decode()
+    return None
+
+
 def _records(p):
     for m in re.finditer(rb"\x05\x00\x00\x00CSHF\x00", p):
         _rid, _ver, _unk, ln = struct.unpack_from("<4I", p, m.start() + 9)

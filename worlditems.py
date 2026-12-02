@@ -425,7 +425,7 @@ def current():
         res = {"key": key, "code": None, "items": [], "error": None}
         try:
             d = ts.load(save)
-            res["code"] = ts.map_code(ts.player(d))
+            res["code"] = ts.region(d)
             if res["code"]:
                 res["items"] = visible(res["code"], d)
         except Exception as e:
@@ -443,7 +443,7 @@ if __name__ == "__main__":
 
     save = ts.latest_save()
     d = ts.load(save)
-    code = sys.argv[1] if len(sys.argv) > 1 else ts.map_code(ts.player(d))
+    code = sys.argv[1] if len(sys.argv) > 1 else ts.region(d)
     t = time.time()
     items = static(code)
     print(f"{code}: {len(items)} items in the game files ({time.time() - t:.1f} s)",
