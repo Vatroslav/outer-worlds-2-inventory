@@ -11,7 +11,7 @@ From the game files (once per region and game build, cache/worlditems/<code>.pkl
   a pickup (World/Pickups/QuestItems/..., World/Pickups/Collectibles/...), generic Pickup actors
   whose DefaultItemStack names such an item, and InventoryComponents (containers, corpses) whose
   DefaultItemStacks or Items name one. Items that come from loot tables or that characters carry
-  are not included. The position is the actor's root SceneComponent (RelativeLocation, cm); the
+  are not included, nor are actors you can only Examine (see _examinable). The position is the actor's root SceneComponent (RelativeLocation, cm); the
   actor's save identity is its ObsidianIDComponent ID (a GUID).
 
 From the newest save:
@@ -257,6 +257,35 @@ SUPPORTS = ((SHELF, 1.2, -2, "on a shelf"), (TABLE, 1.2, -1.5, "on a table"),
             (CRATE, 1.0, -1.5, "on a crate"), (BARREL, 1.0, -1.5, "on a barrel"))
 
 
+EXAMINE_DIR = re.compile(r"/Examinables/", re.I)
+_exam = {}  # blueprint path -> examine-only
+
+
+def _examinable(s, lower, path, depth=0):
+    """True for actors you can only look at (Examine), not take. Checked 2026-12-02: two models on
+    the player ship that the map showed as quest items offer only Examine in the game; both are
+    blueprints in a QuestItems/.../Examinables/ folder whose parent class is ExaminableActorBase_BP.
+    Across the game files 39 blueprints have that parent and 41 lie in such a folder (40 of them on
+    the ship); either one counts. The one in that folder with another parent (an interactable) is
+    left out by the folder name only, not checked in the game."""
+    if EXAMINE_DIR.search(path) or re.search(r"/ExaminableActorBase", path, re.I):
+        return True
+    if depth > 6 or not path.startswith("/Game/"):
+        return False
+    if path not in _exam:
+        _exam[path] = False
+        idx = lower.get("../../../arkansas/content/" + path[len("/Game/"):].lower() + ".uasset")
+        if idx is not None:
+            p = _Pkg(s.read_chunk(idx))
+            for i in range(len(p.z.exports)):
+                e = p.z.export_entry(i)
+                if (p.cls(e["class_index"]) or "").endswith("BlueprintGeneratedClass"):
+                    parent = p.cls(e["super_index"]) or ""
+                    _exam[path] = _examinable(s, lower, parent, depth + 1)
+                    break
+    return _exam[path]
+
+
 def _scan(code):
     s = game.store()
     lower = {k.lower(): i for k, i in s.files.items()}
@@ -296,6 +325,8 @@ def _scan(code):
         if not any(ANY.search(n) for n in p.imp):
             continue
         for a, path, where in _scan_cell(p):
+            if _examinable(s, lower, path):
+                continue
             loc, guid = p.place(a)
             if loc is not None:
                 out.append({"item": path, "cat": category(path), "where": where, "pos": loc,
