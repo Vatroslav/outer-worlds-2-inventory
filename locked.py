@@ -9,6 +9,11 @@ How it works:
   ("<Skill> <n>" or "Trait: <name>") and at least RED_SHARE of the pixels in its box are red. On the
   first real screenshot (2026-12-01) the two red requirement lines had 21-27 % red pixels, every
   other line 0 %. Screenshots without such a line are ignored, so F12 stays a normal screenshot key.
+  A terminal draws the requirement in white on a dark red gradient (2026-12-02, "Hack 3"): only
+  4 % bright red there, so dark red (R >= 50, G and B at most a third of R) counts too; that line
+  then has 53 %. Over all 461 Steam screenshots on the PC (2026-12-02) no other line changed sides.
+  Missed: when the OCR reports a text angle (3.8 deg on one door screenshot, 2026-12-02), its line
+  boxes are in the deskewed frame and sit ~22 px off the text, and "Engineering 1" lost its digit.
   Not checked yet: dialogue checks, and screenshots where the prompt sits on a red background.
 - Map and position come from a save: the first quicksave or manual save made within PLACE_AFTER
   seconds after the screenshot, taken as soon as the game has finished writing it (SETTLE); when
@@ -89,7 +94,10 @@ def ocr_module():
 
 
 def _red(p):
-    return p[0] > 150 and p[0] > p[1] + 60 and p[0] > p[2] + 60
+    # bright red text (lock, interaction options) or the dark red gradient behind a requirement on a
+    # terminal (2026-12-02, "Hack 3": white text on R 60-160 with G and B near 0, only 4 % passed the
+    # bright rule)
+    return (p[0] > 150 and p[0] > p[1] + 60 and p[0] > p[2] + 60) or (p[0] >= 50 and p[0] >= 3 * max(p[1], p[2]))
 
 
 def requirements(img):
