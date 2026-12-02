@@ -20,7 +20,10 @@ From the newest save:
   pickup lies there and 0 once it's switched off. Checked 2026-12-02: a quest pickup went from 1
   to 0 between two saves while the player stood 22 m from it and the item appeared in the
   inventory. Collectible pickups are removed instead: their record goes and their GUID joins the
-  list at the end of the level state (see destroyed). An actor in neither hasn't been touched.
+  list at the end of the level state (see destroyed). A record can also mark the actor hidden
+  (see hidden): a picked-up quest pickup, or one that isn't out in the world (yet). Items whose
+  pickup or container is destroyed, hidden or switched off are left out. An actor in none of
+  these hasn't been touched.
 - Items in containers count as taken when the item is in the inventory now or in any copy in
   save-backups/ (container contents in the save are not decoded yet).
 - Explored: the item's spot is lifted in the fog of war. Inside the bounds of a sub-floor (town,
@@ -267,6 +270,31 @@ def flags(lvl):
     return out
 
 
+ACTOR_HEAD = b"\xf4\x03\x00\x00\x01\x05"
+
+
+def hidden(lvl):
+    """GUIDs of actors the save marks hidden. After `f4 03 00 00 01 05` in the record's ASHF part:
+    [u32 has transform][6 doubles: position cm, rotation, when 1][u32 hidden]. Checked 2026-12-02:
+    the quest pickup picked up between 16:26 and 16:29 went from 0 to 1, with a position equal to
+    the level data; two quest pickups that the player couldn't find at their spots had 1 in every
+    save copy."""
+    out = set()
+    for m in RECORD.finditer(lvl):
+        (size,) = struct.unpack("<I", m.group(2))
+        a = lvl.find(ACTOR_HEAD, m.start() + 24, m.start() + 24 + min(size, 64))
+        if a < 0:
+            continue
+        q = a + len(ACTOR_HEAD)
+        (has_t,) = struct.unpack_from("<I", lvl, q)
+        if has_t > 1:
+            continue
+        q += 4 + (48 if has_t else 0)
+        if struct.unpack_from("<I", lvl, q)[0] == 1:
+            out.add(m.group(1))
+    return out
+
+
 def destroyed(lvl):
     """GUIDs of actors removed from the world (a picked-up collectible): the level state ends
     with [u32 n][n x 16-byte GUID][8 zero bytes]. Checked 2026-12-02 on two collectibles: their
@@ -283,9 +311,10 @@ def destroyed(lvl):
 
 
 def gone(d, code):
-    """GUIDs of pickups that are no longer in the world: destroyed, or switched off (state 0)."""
+    """GUIDs of actors that can't be found in the world now: destroyed, hidden, or switched off
+    (state 0)."""
     lvl = _level(d, code)
-    return destroyed(lvl) | {g for g, f in flags(lvl).items() if f == 0}
+    return destroyed(lvl) | hidden(lvl) | {g for g, f in flags(lvl).items() if f == 0}
 
 
 class Explored:
@@ -339,7 +368,7 @@ def visible(code, d):
     for it in items:
         if not it["start"] or it["cat"] is None:
             continue
-        if it["where"] == "ground" and it["guid"] in off:
+        if it["guid"] in off:  # the pickup, or the container the item is in
             continue
         if it["where"] == "container" and it["item"] in had:
             continue
