@@ -54,6 +54,19 @@ from iostore import ZenPackage
 ROOT = Path(__file__).resolve().parent
 CACHE = ROOT / "cache" / "worlditems"
 BACKUPS = ROOT / "save-backups"
+# Items the player can't get any more and asked to drop from the map: {"guids": [hex], "why": {hex: text}}.
+# 2026-12-02: a key that stays in the air where a platform used to be once a quest lowers it (the
+# key isn't in the platform's data layer).
+REMOVED = CACHE / "removed.json"
+
+
+def removed():
+    import json
+
+    try:
+        return set(json.loads(REMOVED.read_text(encoding="utf-8")).get("guids", []))
+    except (OSError, ValueError):
+        return set()
 CATS = (("quest", re.compile(r"/QuestItem", re.I)),
         ("collectible", re.compile(r"/Item/Collectibles/|/Pickups/Collectibles/", re.I)))
 ANY = re.compile("|".join(p.pattern for _c, p in CATS), re.I)
@@ -491,6 +504,7 @@ def visible(code, d):
     items = static(code)
     me = ts.position(ts.player(d))
     off = gone(d, code)
+    dropped = removed()
     empty = emptied(_level(d, code))
     had = ever_had(d) if any(i["where"] == "container" for i in items) else set()
     seen = Explored(d, code)
@@ -498,7 +512,7 @@ def visible(code, d):
     for it in items:
         if not it["start"] or it["cat"] is None:
             continue
-        if it["guid"] in off:  # the pickup, or the container the item is in
+        if it["guid"] in off or it["guid"].hex() in dropped:  # pickup or container gone; removed by hand
             continue
         if it["where"] == "container" and (it["item"] in had or it["guid"] in empty):
             continue
@@ -522,7 +536,7 @@ def current():
     (the first time per region and game build also reads the game files, about 10 s); until then
     the previous save's items, with pending=True."""
     save = ts.latest_save()
-    key = (str(save), save.stat().st_mtime) if save else None
+    key = (str(save), save.stat().st_mtime, REMOVED.stat().st_mtime if REMOVED.exists() else 0) if save else None
     with _lock:
         out = {k: _state[k] for k in ("code", "items", "error")} | {"pending": _state["key"] != key}
         if _state["key"] == key or _state["busy"] or key is None:
