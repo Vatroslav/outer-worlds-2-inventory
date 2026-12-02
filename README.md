@@ -72,6 +72,11 @@ of this repository). The app talks to it through a small local interface on 127.
 `{"volume": 0-100}` sets the volume (shown as a slider when `/state` carries `"volume"`). Without
 that program the view says it isn't running. `--reader=URL` points the app at another address.
 
+To start the reader along with the app, put its command line in `reader-start.txt` next to
+`app.py` (git-ignored), e.g. `~\tools\reader.bat`; a leading `~` is your home folder. When the
+watcher finds the game (or with `--open`) and the reader doesn't answer, the app runs that command
+in its own console, minimized without taking focus. The reader keeps running after the game exits.
+
 ### Save backups
 
 The game deletes saves without the Recycle Bin, overwrites its three autosave and three quicksave

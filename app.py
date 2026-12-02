@@ -13,7 +13,8 @@ How it works:
   POST /locked/remove, POST /locked/latest-save); worldmap.py adds the region map, shown only where
   the fog of war is lifted, with each entry's spot on it.
 - Read aloud view: play and pause for the separate read-aloud reader (/reader/state,
-  POST /reader/play, POST /reader/pause, POST /reader/volume; see reader_call).
+  POST /reader/play, POST /reader/pause, POST /reader/volume; see reader_call). The app can start
+  the reader too (reader-start.txt, see start_reader).
 - Save backups: backup.py copies every new save into save-backups/ (watcher and --open).
 
 Not shown (yet): prices, amounts of breakdown materials, weapon stats. Those are unversioned
@@ -421,6 +422,38 @@ def reader_call(method, path, data=None):
         return None, None
 
 
+# Optional: the app starts the reader too. reader-start.txt (git-ignored, next to app.py) holds one
+# command line: the reader's launcher and its arguments (a leading ~ is the home folder; "#" lines are
+# comments). It runs when the watcher finds the game, and with --open, if the reader doesn't answer;
+# in its own console, minimized without taking focus. The reader keeps running after the game exits.
+# Never with --reader=URL (tests).
+READER_START = ROOT / "reader-start.txt"
+
+
+def start_reader(note=print):
+    if any(a.startswith("--reader=") for a in sys.argv) or not READER_START.exists():
+        return
+    lines = (s.strip() for s in READER_START.read_text(encoding="utf-8-sig").splitlines())
+    cmd = next((s for s in lines if s and not s.startswith("#")), "")
+    if not cmd:
+        return
+    if reader_call("GET", "/state")[0] is not None:
+        note("reader already running")
+        return
+    import subprocess
+
+    exe, _, args = cmd[1:].partition('"') if cmd.startswith('"') else cmd.partition(" ")
+    si = subprocess.STARTUPINFO()
+    si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+    si.wShowWindow = 7  # SW_SHOWMINNOACTIVE: minimized, focus stays with the game
+    try:
+        subprocess.Popen(["cmd.exe", "/c", str(Path(exe).expanduser()), *args.split()], cwd=str(ROOT),
+                         startupinfo=si, creationflags=subprocess.CREATE_NEW_CONSOLE)
+        note(f"reader started: {cmd}")
+    except OSError as e:
+        note(f"reader not started ({cmd}): {type(e).__name__}: {e}")
+
+
 class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *a, **k):
         super().__init__(*a, directory=str(ASSETS), **k)
@@ -653,6 +686,7 @@ def watch(exes=GAME_EXES, window=True):
                         note("game started, server up")
                     if window and srv:
                         open_window()
+                    start_reader(note)
             elif srv is not None and time.time() - last_seen > 60:
                 if srv:
                     srv.shutdown()
@@ -671,6 +705,7 @@ def main():
         backup.start()
         srv = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
         threading.Thread(target=srv.serve_forever, daemon=True).start()
+        start_reader()
         window_main(keep=True)
         srv.shutdown()
         return

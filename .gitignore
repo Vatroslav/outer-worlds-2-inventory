@@ -3,3 +3,5 @@ cache/
 __pycache__/
 # copies of your saves (backup.py)
 save-backups/
+# your read-aloud reader's command line (start_reader in app.py)
+reader-start.txt
