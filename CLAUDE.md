@@ -1,7 +1,11 @@
-# The Outer Worlds 2: Inventory Companion
+# QUACK (Questionably Useful Auxiliary Companion Kit) for The Outer Worlds 2
 
 Windows companion app: local server + pywebview window showing the inventory from the newest save,
-styled with tiles, icons and fonts extracted from the game install. Python, no build step.
+styled with tiles, icons and fonts extracted from the game install, plus the Locked, map items and
+Read aloud views. Python, no build step. Named QUACK on 2026-12-02 (Vatra's pick); before that
+"TOW2 Inventory". The repo folder, the Startup shortcut (`TOW2 Inventory.lnk`), the taskbar ID
+and the localStorage keys keep the old names on purpose: renaming them breaks paths, pins and
+saved filters.
 
 ## Rules
 

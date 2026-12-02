@@ -1,9 +1,12 @@
-# The Outer Worlds 2: Inventory Companion
+# QUACK: Questionably Useful Auxiliary Companion Kit
 
-A small Windows app that shows your The Outer Worlds 2 inventory in its own window, for a second
-monitor. It reads your newest save and refreshes a few seconds after the game saves (autosave or
-quicksave). Tiles, item icons and fonts are taken from your own game install, so it looks like the
-game's inventory.
+*For The Outer Worlds 2. Results may vary. Results may not occur.*
+
+A small Windows app for a second monitor, next to The Outer Worlds 2: your inventory, the locks
+and checks you can't pass yet, the quest items and collectibles still lying on explored ground,
+and a read-aloud button. It reads your newest save and refreshes a few seconds after the game
+saves (autosave or quicksave). Tiles, item icons and fonts are taken from your own game install,
+so it looks like the game.
 
 - Items grouped by the game's categories (weapons, ammo, armor, helmets, mods, throwables,
   gadgets, food and drink, resources, recipes, junk, quest items, collectibles), with counts.

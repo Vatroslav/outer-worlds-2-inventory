@@ -1,5 +1,6 @@
-"""The Outer Worlds 2 inventory companion: a small local server and a window that shows your
-inventory from the newest save, styled with the game's own tiles, icons and fonts.
+"""QUACK (Questionably Useful Auxiliary Companion Kit) for The Outer Worlds 2: a small local
+server and a window that shows your inventory from the newest save, styled with the game's own
+tiles, icons and fonts.
 
 How it works:
 - Save: save.py (stacks, counts, item class, junk flag, installed mods).
@@ -582,13 +583,15 @@ def window_main(keep=False, selftest=False):
 
     import webview
 
-    ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("TOW2Inventory")  # own taskbar button
+    # own taskbar button; the ID keeps the old name so a pinned button still matches
+    ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("TOW2Inventory")
     geo = {"width": 1080, "height": 1850, "x": None, "y": None}
     geo.update(_portrait_workarea() or {})
     if WINDOW_GEO.exists():
         geo.update(json.loads(WINDOW_GEO.read_text(encoding="utf-8")))
     win = webview.create_window(
-        "TOW2 Inventory", f"http://127.0.0.1:{PORT}/", width=geo["width"], height=geo["height"],
+        "QUACK - Questionably Useful Auxiliary Companion Kit", f"http://127.0.0.1:{PORT}/",
+        width=geo["width"], height=geo["height"],
         x=geo["x"], y=geo["y"], background_color="#070c16", min_size=(400, 400),
     )
 
