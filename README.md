@@ -55,9 +55,15 @@ F12 stays your normal screenshot key.
 - On top, the region map with every entry numbered; click a map to enlarge it. The map is the
   game's own map image, shown only where the fog of war in your newest save is lifted, so it shows
   nothing you haven't explored. Needs the mappings file (see below).
+- The map of the region you're in also shows the quest items and collectibles still lying there
+  (orange: quest item, blue: collectible, dashed: in a container), only on explored ground and
+  without names. They come from the game's level data; the ones you've taken are left out using
+  your newest save, so the map updates with every save. Not included: items from random loot
+  and items a character carries. Details in `worlditems.py`.
 - The map comes from a save: the first quicksave (F5) or manual save made within 45 seconds after
-  F12, picked up as soon as the game has written it; otherwise the save closest in time. Autosaves sometimes lack the map, so quicksave. "Use latest
-  save" on an entry takes your newest save instead: quicksave at the spot, then click it.
+  F12, picked up as soon as the game has written it; otherwise the save closest in time.
+  Autosaves sometimes lack the map, so quicksave. "Use latest save" on an entry takes your newest
+  save instead: quicksave at the spot, then click it.
 - Needs the Windows OCR language pack for English (en-US) and the `winocr` package; the app
   installs the package itself when it is missing.
 - Not checked yet: dialogue checks. The app doesn't read skills from the save yet, so it can't

@@ -1,0 +1,398 @@
+"""Quest items and collectibles in the world, for the region map: where they lie, and whether you
+have already taken them. Shown only where the fog of war is lifted. Read-only.
+
+From the game files (once per region and game build, cache/worlditems/<code>.pkl):
+- The region's persistent level (<code>_P.umap) lists its world partition streaming cells
+  (WorldPartitionRuntimeLevelStreamingCell: DataLayers, bIsHLOD, LevelStreaming -> PackageNameToLoad)
+  and its data layer instances (InitialRuntimeState: none = unloaded, 1 = loaded, 2 = activated).
+  Cells that belong to a data layer that isn't activated from the start hold the world of later
+  story events and are left out (the save's own data layer state is not read yet).
+- A cell package that imports a quest item or collectible is read: actors whose own class is such
+  a pickup (World/Pickups/QuestItems/..., World/Pickups/Collectibles/...), generic Pickup actors
+  whose DefaultItemStack names such an item, and InventoryComponents (containers, corpses) whose
+  DefaultItemStacks or Items name one. Items that come from loot tables or that characters carry
+  are not included. The position is the actor's root SceneComponent (RelativeLocation, cm); the
+  actor's save identity is its ObsidianIDComponent ID (a GUID).
+
+From the newest save:
+- The region's level state (<code>_P_<hash>.dat) has a record per actor the game has loaded:
+  [16-byte GUID][u32 2][u32 size][u32 5]"ASHF"... The byte after `01 02 01 07` in it is 1 while a
+  pickup lies there and 0 once it's switched off. Checked 2026-12-02: a quest pickup went from 1
+  to 0 between two saves while the player stood 22 m from it and the item appeared in the
+  inventory. Collectible pickups are removed instead: their record goes and their GUID joins the
+  list at the end of the level state (see destroyed). An actor in neither hasn't been touched.
+- Items in containers count as taken when the item is in the inventory now or in any copy in
+  save-backups/ (container contents in the save are not decoded yet).
+- Explored: the item's spot is lifted in the fog of war. Inside the bounds of a sub-floor (town,
+  cave, building) only that floor's fog counts, so a cave under explored ground stays hidden.
+
+Not checked yet: whether a quest pickup that a quest switches on later is already in its cell
+from the start; items in interiors with several floors.
+
+Usage:
+  python worlditems.py [code]    # counts for the newest save (no item names)
+"""
+
+import pickle
+import re
+import struct
+import threading
+import time
+from pathlib import Path
+
+import game
+import props
+import save as ts
+import usmap
+from iostore import ZenPackage
+
+ROOT = Path(__file__).resolve().parent
+CACHE = ROOT / "cache" / "worlditems"
+BACKUPS = ROOT / "save-backups"
+CATS = (("quest", re.compile(r"/QuestItem", re.I)),
+        ("collectible", re.compile(r"/Item/Collectibles/|/Pickups/Collectibles/", re.I)))
+ANY = re.compile("|".join(p.pattern for _c, p in CATS), re.I)
+RECORD = re.compile(rb"(.{16})\x02\x00\x00\x00(.{4})\x05\x00\x00\x00ASHF", re.S)
+FLAG = re.compile(rb"\x01\x02\x01\x07(.)", re.S)
+
+
+def category(path):
+    return next((c for c, p in CATS if p.search(path)), None)
+
+
+# --- game files -----------------------------------------------------------------------------
+
+class _Pkg:
+    def __init__(self, raw):
+        self.z = z = ZenPackage(raw)
+        self.imp = z.imported_packages()
+        n = (z.export_map_off - z.import_map_off) // 8
+        self.imap = struct.unpack_from(f"<{n}Q", z.data, z.import_map_off)
+        self.level = next((i for i, e in enumerate(z.exports) if e["name"] == "PersistentLevel"), None)
+        self.children = {}
+        for i, e in enumerate(z.exports):
+            self.children.setdefault(e["outer"], []).append(i)
+
+    def cls(self, idx):
+        if idx >> 62 == 1:
+            return props.script().get(idx)
+        if idx >> 62 == 2:
+            return self.imp[(idx >> 32) & 0x3FFFFFFF]
+        return None
+
+    def ref(self, r):
+        """Package path of an object reference (FPackageIndex) or soft path."""
+        if isinstance(r, str):
+            return r
+        if r < 0:
+            return self.cls(self.imap[-r - 1])
+        if r > 0:
+            return self.cls(self.z.exports[r - 1]["class"])
+        return None
+
+    def read(self, i, native):
+        schema = usmap.mappings().schema(native)
+        v = props.Reader(self.z.export_data(self.z.exports[i]), self.z.names).properties(schema)
+        return {schema[k][0]: x for k, x in v.items()}
+
+    def actor(self, i):
+        for _ in range(12):
+            o = self.z.exports[i]["outer"]
+            if o >> 62 or o == self.level:
+                return i
+            i = o
+        return i
+
+    def native(self, i):
+        c = self.cls(self.z.exports[i]["class"]) or ""
+        return c.rsplit(".", 1)[-1] if c.startswith("/Script/") else None
+
+    def place(self, a):
+        """(x, y, z) in cm of the actor's root component, and its save GUID."""
+        loc, guid = None, None
+        for j in self.children.get(a, []):
+            n = self.native(j)
+            if n == "ObsidianIDComponent":
+                guid = self.read(j, n).get("ID")
+            elif n and n.endswith("Component") and usmap.mappings().schema(n):
+                try:
+                    v = self.read(j, n)
+                except Exception:
+                    continue
+                if "RelativeLocation" in v and ("AttachParent" not in v or loc is None):
+                    loc = struct.unpack("<3d", v["RelativeLocation"])
+        return loc, guid
+
+
+def _refs(v, out):
+    if isinstance(v, tuple) and len(v) == 2 and v[0] == "obj":
+        out.append(v[1])
+    elif isinstance(v, dict):
+        for x in v.values():
+            _refs(x, out)
+    elif isinstance(v, (list, tuple)):
+        for x in v:
+            _refs(x, out)
+    elif isinstance(v, str):
+        out.append(v)
+    return out
+
+
+def _scan_cell(p):
+    """[(actor export, item path, where)] of one cell package."""
+    found = []
+    for i, e in enumerate(p.z.exports):
+        c = p.cls(e["class"]) or ""
+        if ANY.search(c) and p.actor(i) == i:
+            found.append((i, c, "ground"))
+            continue
+        n = c.rsplit(".", 1)[-1] if c.startswith("/Script/") else None
+        if n == "Pickup":
+            try:
+                v = p.read(i, n)
+            except Exception:
+                continue
+            for r in _refs([v.get("DefaultItemStack"), v.get("ItemStk")], []):
+                path = p.ref(r)
+                if path and ANY.search(path):
+                    found.append((i, path, "ground"))
+        elif n == "InventoryComponent":
+            try:
+                v = p.read(i, n)
+            except Exception:
+                continue
+            for r in _refs([v.get("DefaultItemStacks"), v.get("Items")], []):
+                path = p.ref(r)
+                if path and ANY.search(path):
+                    found.append((p.actor(i), path, "container"))
+    return found
+
+
+def _scan(code):
+    s = game.store()
+    lower = {k.lower(): i for k, i in s.files.items()}
+    want = f"/{code.lower()}_p.umap"
+    key = next((k for k in lower if k.endswith(want)), None)
+    if key is None:
+        return []
+    main = _Pkg(s.read_chunk(lower[key]))
+    layers, cells = {}, []
+    for i, e in enumerate(main.z.exports):
+        n = main.native(i)
+        if n in ("DataLayerInstanceWithAsset", "DataLayerInstance"):
+            layers[e["name"]] = main.read(i, n).get("InitialRuntimeState") or 0
+        elif n == "WorldPartitionRuntimeLevelStreamingCell":
+            cells.append(main.read(i, n))
+    out = []
+    for c in cells:
+        if c.get("bIsHLOD"):
+            continue
+        ls = c.get("LevelStreaming")
+        if not ls or ls[1] <= 0:
+            continue
+        pkg = main.read(ls[1] - 1, "WorldPartitionLevelStreamingDynamic").get("PackageNameToLoad")
+        names = (c.get("DataLayers") or {}).get("DataLayers") or []
+        idx = lower.get("../../../arkansas/content/" + pkg[len("/Game/"):].lower() + ".umap") if pkg else None
+        if idx is None:
+            continue
+        p = _Pkg(s.read_chunk(idx))
+        if not any(ANY.search(n) for n in p.imp):
+            continue
+        for a, path, where in _scan_cell(p):
+            loc, guid = p.place(a)
+            if loc is None:
+                continue
+            out.append({"item": path, "cat": category(path), "where": where, "pos": loc,
+                        "guid": guid, "start": all(layers.get(n) == 2 for n in names)})
+    return out
+
+
+def static(code):
+    """Items of a region from the game files, cached per game build and this file."""
+    import hashlib
+
+    h = hashlib.sha1((game.game_version() + code).encode() + Path(__file__).read_bytes()).hexdigest()[:16]
+    f = CACHE / f"{code}-{h}.pkl"
+    if f.exists():
+        return pickle.loads(f.read_bytes())
+    items = _scan(code)
+    CACHE.mkdir(parents=True, exist_ok=True)
+    for old in CACHE.glob(f"{code}-*.pkl"):
+        old.unlink()
+    tmp = f.with_suffix(".tmp")
+    tmp.write_bytes(pickle.dumps(items))
+    tmp.replace(f)
+    return items
+
+
+# --- save -----------------------------------------------------------------------------------
+
+_had = {}  # backup folder -> set of item paths in its inventory
+
+
+def _inventory_paths(d):
+    return {it["path"] for it in ts.inventory(ts.player(d))}
+
+
+def ever_had(d):
+    """Item paths in the inventory of this save and of every copy in save-backups/."""
+    out = set(_inventory_paths(d))
+    for f in BACKUPS.glob("*/SaveGame.dat") if BACKUPS.exists() else []:
+        k = f.parent.name
+        if k not in _had:
+            try:
+                _had[k] = _inventory_paths(ts.load(f))
+            except Exception:
+                _had[k] = set()
+        out |= _had[k]
+    return out
+
+
+def _level(d, code):
+    e = ts.entries(d)
+    k = next((k for k in e if k.startswith(f"{code}_P_")), None)
+    if k is None:
+        return b""
+    st, sz = e[k]
+    return d[st : st + sz]
+
+
+def flags(lvl):
+    """{guid: state byte} of the actor records in a region's level state."""
+    out = {}
+    for m in RECORD.finditer(lvl):
+        (size,) = struct.unpack("<I", m.group(2))
+        f = FLAG.search(lvl, m.start() + 24, m.start() + 24 + size)
+        out[m.group(1)] = f.group(1)[0] if f else None
+    return out
+
+
+def destroyed(lvl):
+    """GUIDs of actors removed from the world (a picked-up collectible): the level state ends
+    with [u32 n][n x 16-byte GUID][8 zero bytes]. Checked 2026-12-02 on two collectibles: their
+    record went away and their GUID showed up here in the save where the item entered the
+    inventory."""
+    end = len(lvl) - 8
+    if end < 4 or lvl[end:] != bytes(8):
+        return set()
+    for n in range(0, min(100000, (end - 4) // 16 + 1)):
+        q = end - 16 * n - 4
+        if struct.unpack_from("<I", lvl, q)[0] == n:
+            return {lvl[q + 4 + 16 * i : q + 20 + 16 * i] for i in range(n)}
+    return set()
+
+
+def gone(d, code):
+    """GUIDs of pickups that are no longer in the world: destroyed, or switched off (state 0)."""
+    lvl = _level(d, code)
+    return destroyed(lvl) | {g for g, f in flags(lvl).items() if f == 0}
+
+
+class Explored:
+    """Is a world spot (cm) lifted in the fog of war of a save?"""
+
+    def __init__(self, d, code):
+        import worldmap
+
+        self.floors = []
+        for f in worldmap.floors(code):
+            fg = worldmap.fog(d, code, f)
+            self.floors.append((f, fg))
+        self.default = max(self.floors, key=lambda x: _area(x[0]["bounds"]), default=(None, None))
+
+    @staticmethod
+    def _lit(fg, x, y):
+        if fg is None:
+            return False
+        m, b = fg
+        n = m.width
+        px = int((x - b[0]) / (b[2] - b[0]) * n)
+        py = int((y - b[3]) / (b[1] - b[3]) * n)
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                if 0 <= px + dx < n and 0 <= py + dy < n and m.getpixel((px + dx, py + dy)):
+                    return True
+        return False
+
+    def __call__(self, x, y):
+        subs = [(f, fg) for f, fg in self.floors if f is not self.default[0] and _inside(f["bounds"], x, y)]
+        if subs:
+            return any(self._lit(fg, x, y) for _f, fg in subs)
+        return self._lit(self.default[1], x, y)
+
+
+def _area(b):
+    return abs(b[2] - b[0]) * abs(b[3] - b[1])
+
+
+def _inside(b, x, y):
+    return min(b[0], b[2]) <= x <= max(b[0], b[2]) and min(b[1], b[3]) <= y <= max(b[1], b[3])
+
+
+def visible(code, d):
+    """Items still in the world and on explored ground: [{pos, cat, where}] (no names)."""
+    items = static(code)
+    off = gone(d, code)
+    had = ever_had(d) if any(i["where"] == "container" for i in items) else set()
+    seen = Explored(d, code)
+    out = []
+    for it in items:
+        if not it["start"] or it["cat"] is None:
+            continue
+        if it["where"] == "ground" and it["guid"] in off:
+            continue
+        if it["where"] == "container" and it["item"] in had:
+            continue
+        x, y, _z = it["pos"]
+        if seen(x, y):
+            out.append({"pos": it["pos"], "cat": it["cat"], "where": it["where"]})
+    return out
+
+
+# --- background state for the page ----------------------------------------------------------
+
+_lock = threading.Lock()
+_state = {"key": None, "code": None, "items": [], "error": None, "busy": False}
+
+
+def current():
+    """{code, items, error, pending} for the newest save's region. Worked out in the background
+    (the first time per region and game build also reads the game files, about 10 s); until then
+    the previous save's items, with pending=True."""
+    save = ts.latest_save()
+    key = (str(save), save.stat().st_mtime) if save else None
+    with _lock:
+        out = {k: _state[k] for k in ("code", "items", "error")} | {"pending": _state["key"] != key}
+        if _state["key"] == key or _state["busy"] or key is None:
+            return out
+        _state["busy"] = True
+
+    def work():
+        res = {"key": key, "code": None, "items": [], "error": None}
+        try:
+            d = ts.load(save)
+            res["code"] = ts.map_code(ts.player(d))
+            if res["code"]:
+                res["items"] = visible(res["code"], d)
+        except Exception as e:
+            res["error"] = f"{type(e).__name__}: {e}"
+        with _lock:
+            _state.update(res, busy=False)
+
+    threading.Thread(target=work, daemon=True).start()
+    return out
+
+
+if __name__ == "__main__":
+    import collections
+    import sys
+
+    save = ts.latest_save()
+    d = ts.load(save)
+    code = sys.argv[1] if len(sys.argv) > 1 else ts.map_code(ts.player(d))
+    t = time.time()
+    items = static(code)
+    print(f"{code}: {len(items)} items in the game files ({time.time() - t:.1f} s)",
+          dict(collections.Counter((i["cat"], i["where"], i["start"]) for i in items)))
+    v = visible(code, d)
+    print(f"visible in {save.parent.name}: {len(v)}", dict(collections.Counter((i["cat"], i["where"]) for i in v)))

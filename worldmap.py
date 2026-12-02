@@ -39,11 +39,12 @@ _info = {}
 _render = {}
 
 
-def info(code):
-    """{image, area, floor, bounds: (minx, miny, maxx, maxy)} of a region's own floor, or None."""
+def floors(code):
+    """[{image, area, floor, bounds: (minx, miny, maxx, maxy)}] of every floor of a region: its own
+    floor and the sub-floors (towns, caves, buildings) in the same world coordinates."""
     if code in _info:
         return _info[code]
-    out = None
+    out = []
     m = usmap.mappings()
     raw = game.package_bytes(f"/Game/Maps/MapInformationData/{code}_MapInformation") if m else None
     if raw is not None:
@@ -53,18 +54,20 @@ def info(code):
         schema = m.schema("MapInformation")
         vals = props.Reader(z.export_data(z.exports[0]), z.names).properties(schema)
         vals = {schema[k][0]: v for k, v in vals.items()}
-        best = None
         for area, group in vals.get("Areas") or []:
             for f in group["Floors"]:
                 lo = struct.unpack("<2d", f["MapMinBounds"])
                 hi = struct.unpack("<2d", f["MapMaxBounds"])
-                size = abs(hi[0] - lo[0]) * abs(hi[1] - lo[1])
-                if best is None or size > best[0]:
-                    best = (size, {"image": f["MapImage"].split(".")[0], "area": area,
-                                   "floor": f["FloorVolumeName"], "bounds": (*lo, *hi)})
-        out = best[1] if best else None
+                out.append({"image": f["MapImage"].split(".")[0], "area": area,
+                            "floor": f["FloorVolumeName"], "bounds": (*lo, *hi)})
     _info[code] = out
     return out
+
+
+def info(code):
+    """The region's own floor (the one with the largest bounds), or None."""
+    return max(floors(code), key=lambda f: abs(f["bounds"][2] - f["bounds"][0]) * abs(f["bounds"][3] - f["bounds"][1]),
+               default=None)
 
 
 def uv(bounds, x, y):
@@ -158,9 +161,10 @@ def fog(d, code, inf):
     """(mask as PIL L image n x n, bounds) of the region floor's fog of war in a save, or None."""
     from PIL import Image
 
-    prefix = f"FOW_{code}_MapInformation_{inf['area']}_{inf['floor']}_"
+    # case differs between the map data and the save: floor Fairfield is FOW_..._FairField_FairField_
+    prefix = f"FOW_{code}_MapInformation_{inf['area']}_{inf['floor']}_".lower()
     for k, (st, sz) in ts.entries(d).items():
-        if k.startswith(prefix):
+        if k.lower().startswith(prefix):
             b = d[st : st + sz]
             q = b.index(k[: -len(".blob")].encode() + b"\x00") + len(k) - len(".blob") + 1
             _cell, n, _bands = struct.unpack_from("<fII", b, q)
@@ -211,22 +215,42 @@ def render(code):
 
 def annotate(state):
     """Adds the region maps to a Locked state and each placed entry's spot on its map (mx, my in
-    pixels of the cropped map). A region without a readable map is left out."""
+    pixels of the cropped map). A region without a readable map is left out. The map of the
+    newest save's region is always there, with its quest items and collectibles (worlditems.py)
+    in state["world"]: {code, items: [{mx, my, cat, where}], error, pending}."""
+    import worlditems
+
     maps = {}
-    for e in state["entries"]:
-        code, pos = e.get("map"), e.get("pos")
-        if not code or not pos:
-            continue
+
+    def get(code):
         if code not in maps:
             try:
                 maps[code] = render(code)
             except Exception as ex:  # keep the list working without the map
                 maps[code] = None
                 state["map_error"] = f"{type(ex).__name__}: {ex}"
-        r = maps[code]
+        return maps[code]
+
+    def spot(r, x, y):
+        u, v = uv(r["bounds"], x, y)
+        return round(u * r["size"] - r["x0"]), round(v * r["size"] - r["y0"])
+
+    for e in state["entries"]:
+        code, pos = e.get("map"), e.get("pos")
+        if not code or not pos:
+            continue
+        r = get(code)
         if r:
-            u, v = uv(r["bounds"], pos[0] * 100, pos[1] * 100)
-            e["mx"], e["my"] = round(u * r["size"] - r["x0"]), round(v * r["size"] - r["y0"])
+            e["mx"], e["my"] = spot(r, pos[0] * 100, pos[1] * 100)
+    w = worlditems.current()
+    items = []
+    r = get(w["code"]) if w["code"] else None
+    if r:
+        for it in w["items"]:
+            mx, my = spot(r, it["pos"][0], it["pos"][1])
+            if 0 <= mx <= r["w"] and 0 <= my <= r["h"]:
+                items.append({"mx": mx, "my": my, "cat": it["cat"], "where": it["where"]})
+    state["world"] = {"code": w["code"] if r else None, "items": items, "error": w["error"], "pending": w["pending"]}
     state["maps"] = {k: {x: r[x] for x in ("img", "w", "h")} for k, r in maps.items() if r}
     return state
 

@@ -28,7 +28,10 @@ styled with tiles, icons and fonts extracted from the game install. Python, no b
   nearest save): `locked.py` docstring; data in `cache/locked.json`. Region map, its bounds and the
   fog of war: `worldmap.py` docstring; the full map image (`cache/assets/maps/<code>.png`) shows
   unexplored places and must never be shown or described to Vatra, only the fogged crop. Steam screenshots are only
-  read. Never send simulated keys or clicks to the game (a test elsewhere that simulated F8
+  read.
+- Quest items and collectibles on the region map (level cells, data layers, actor GUIDs, picked-up
+  state in the save): `worlditems.py` docstring; cache in `cache/worlditems/`. Item names and
+  places never go to the page or to chat: the page gets only spot, category and ground/container. Never send simulated keys or clicks to the game (a test elsewhere that simulated F8
   reloaded Vatra's game).
 - Blueprint values (rarity, and the way to prices, weight, breakdown amounts): `props.py` with the
   usmap mappings from `usmap.py`; the `.usmap` (Nexus mod 103) lives in `cache/mappings/`, not in
