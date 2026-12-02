@@ -325,7 +325,8 @@ const WI_NAME = { quest: "Quest item", collectible: "Collectible" };
 // from where you stood in your newest save.
 function wiTip(it) {
   const h = Math.abs(it.dz) <= 1 ? "at your height" : `${Math.abs(it.dz)} m ${it.dz > 0 ? "above" : "below"} you`;
-  return [WI_NAME[it.cat], it.spot, h, `${it.dist} m away`].filter(Boolean).join(" · ");
+  const d = it.dist < 3 ? "right here" : `${it.dist} m ${it.dir}`;  // compass: N is up on the map
+  return [WI_NAME[it.cat], it.spot, d, h].filter(Boolean).join(" · ");
 }
 function worldItems(code) {
   const w = locked.world;
@@ -338,7 +339,7 @@ function worldLegend(code) {
   const n = (cat) => w.items.filter((it) => it.cat === cat).length;
   return `<p class="legend"><span class="wi quest"><i></i></span>${n("quest")} quest items` +
     `<span class="wi collectible"><i></i></span>${n("collectible")} collectibles` +
-    ` &middot; dashed: in a container &middot; hover for where, height and distance (from your last save)` +
+    ` &middot; dashed: in a container &middot; hover for where, distance, direction and height (from your last save)` +
     `${w.pending ? " &middot; reading the newest save..." : ""}</p>`;
 }
 

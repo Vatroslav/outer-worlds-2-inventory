@@ -448,9 +448,17 @@ def _inside(b, x, y):
     return min(b[0], b[2]) <= x <= max(b[0], b[2]) and min(b[1], b[3]) <= y <= max(b[1], b[3])
 
 
+def compass(dx, dy):
+    """8-point direction of a world offset. North is -Y (up on the map), east +X. Checked
+    2026-12-02: the north tick on the game's minimap ring sat 245 deg clockwise from the facing
+    direction in a screenshot taken 2 s before a quicksave with yaw 25.7, i.e. north at yaw -89."""
+    a = math.degrees(math.atan2(dx, -dy)) % 360
+    return ("N", "NE", "E", "SE", "S", "SW", "W", "NW")[round(a / 45) % 8]
+
+
 def visible(code, d):
-    """Items still in the world and on explored ground: [{pos, cat, where, spot, dz, dist}] (no
-    names; dz and dist in metres from where the player stood in this save)."""
+    """Items still in the world and on explored ground: [{pos, cat, where, spot, dz, dist, dir}]
+    (no names; dz, dist (level) in metres and dir from where the player stood in this save)."""
     items = static(code)
     me = ts.position(ts.player(d))
     off = gone(d, code)
@@ -467,8 +475,10 @@ def visible(code, d):
             continue
         x, y, _z = it["pos"]
         if seen(x, y):
+            dx, dy = (it["pos"][0] - me[0]) / 100, (it["pos"][1] - me[1]) / 100
             out.append({"pos": it["pos"], "cat": it["cat"], "where": it["where"], "spot": it.get("spot", ""),
-                        "dz": round((it["pos"][2] - me[2]) / 100), "dist": round(math.dist(it["pos"], me) / 100)})
+                        "dz": round((it["pos"][2] - me[2]) / 100), "dist": round(math.hypot(dx, dy)),
+                        "dir": compass(dx, dy)})
     return out
 
 

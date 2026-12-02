@@ -217,7 +217,7 @@ def annotate(state):
     """Adds the region maps to a Locked state and each placed entry's spot on its map (mx, my in
     pixels of the cropped map). A region without a readable map is left out. The map of the
     newest save's region is always there, with its quest items and collectibles (worlditems.py)
-    in state["world"]: {code, items: [{mx, my, cat, where, spot, dz, dist}], error, pending}."""
+    in state["world"]: {code, items: [{mx, my, cat, where, spot, dz, dist, dir}], error, pending}."""
     import worlditems
 
     maps = {}
@@ -249,7 +249,7 @@ def annotate(state):
         for it in w["items"]:
             mx, my = spot(r, it["pos"][0], it["pos"][1])
             if 0 <= mx <= r["w"] and 0 <= my <= r["h"]:
-                items.append({"mx": mx, "my": my, **{k: it[k] for k in ("cat", "where", "spot", "dz", "dist")}})
+                items.append({"mx": mx, "my": my, **{k: it[k] for k in ("cat", "where", "spot", "dz", "dist", "dir")}})
     state["world"] = {"code": w["code"] if r else None, "items": items, "error": w["error"], "pending": w["pending"]}
     state["maps"] = {k: {x: r[x] for x in ("img", "w", "h")} for k, r in maps.items() if r}
     return state

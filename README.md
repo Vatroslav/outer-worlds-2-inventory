@@ -60,7 +60,8 @@ F12 stays your normal screenshot key.
   without names. They come from the game's level data; the ones you've taken are left out using
   your newest save, so the map updates with every save. Hover a marker for a hint where it is
   (on a roof, indoors, on a table or shelf, in a chest, on a body ... read from what lies around
-  it in the level), and how far above or below and how far away it is from where you last saved.
+  it in the level), how far away and in which direction (N is up on the map), and how far above
+  or below it is, from where you last saved.
   Not included: items from random loot and items a character carries. Details in `worlditems.py`.
 - The map comes from a save: the first quicksave (F5) or manual save made within 45 seconds after
   F12, picked up as soon as the game has written it; otherwise the save closest in time.
