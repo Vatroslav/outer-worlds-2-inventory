@@ -169,6 +169,9 @@ h2.toggle:hover { color: #fff; }
   display: inline-block; min-width: 22px; height: 22px; margin-right: 6px; border-radius: 50%; background: #ff5a46;
   color: #fff; font: 14px/22px "TwCenCond"; text-align: center; vertical-align: 3px;
 }
+/* open now: the newest save's skills or traits meet the requirement */
+.lk .req.ok, .lk .alt .ok, .legend .ok { color: #5fe07a; }
+.pin.ok, .lk .num.ok { background: #2fb34f; }
 </style>
 </head>
 <body>
@@ -286,6 +289,9 @@ let view = VIEWS.includes(localStorage.getItem("tow2inv.view")) ? localStorage.g
 let locked = null, lockedJson = "";
 const skillOf = (r) => r.startsWith("Trait:") ? "Traits" : r.replace(/\s+\d+$/, "");
 const levelOf = (r) => { const m = r.match(/(\d+)$/); return m ? +m[1] : 0; };
+// open now: the newest save meets this requirement (locked.py passes), or any of the entry's
+const passes = (e, r) => !!(e.open && e.open.includes(r));
+const okCls = (e) => (e.open && e.open.length ? " ok" : "");
 
 function show() {
   document.body.classList.toggle("no-inv", view !== "inventory");
@@ -310,7 +316,7 @@ function mapHtml(code, hl, vh, cap) {
   const m = locked.maps && locked.maps[code];
   if (!m) return "";
   const pins = locked.entries.filter((e) => e.map === code && e.mx != null).map((e) =>
-    `<div class="pin ${e.shot === hl ? "hl" : ""}" style="left:${(e.mx / m.w * 100).toFixed(2)}%;top:${(e.my / m.h * 100).toFixed(2)}%">${num.get(e.shot)}</div>`).join("");
+    `<div class="pin${okCls(e)} ${e.shot === hl ? "hl" : ""}" style="left:${(e.mx / m.w * 100).toFixed(2)}%;top:${(e.my / m.h * 100).toFixed(2)}%">${num.get(e.shot)}</div>`).join("");
   const items = worldItems(code).map((it) =>
     `<div class="wi ${it.cat} ${it.where}" data-tip="${esc(wiTip(it))}" ` +
     `style="left:${(it.mx / m.w * 100).toFixed(2)}%;top:${(it.my / m.h * 100).toFixed(2)}%"><i></i></div>`).join("");
@@ -363,6 +369,11 @@ function renderLocked() {
     html += `<p class="hint">Nothing here yet. In the game, press F12 (Steam screenshot) at a lock or a check you can't pass yet: ` +
       `every requirement shown in red lands here. A quicksave (F5) right after it pins the exact spot.</p>`;
   }
+  if (locked.abilities_error) html += `<p class="hint">Skills not read from the save: ${esc(locked.abilities_error)}</p>`;
+  else if (locked.entries.length && locked.abilities) {
+    html += `<p class="legend"><span class="ok">Green</span>: your skills in ${esc(locked.abilities.save)} pass it ` +
+      `(gear and companion bonuses aren't in the save, so they aren't counted)</p>`;
+  }
   const groups = new Map();
   for (const e of locked.entries) for (const r of e.reqs) {
     const s = skillOf(r);
@@ -381,10 +392,10 @@ function renderLocked() {
       const m = e.mx != null && locked.maps && locked.maps[e.map];
       const mini = m ? `<div class="mini" data-map="${esc(e.map)}" data-shot="${esc(e.shot)}" style="background-image:url('${esc(m.img)}');` +
         `background-size:${Math.round(m.w * MINI)}px ${Math.round(m.h * MINI)}px;` +
-        `background-position:${Math.round(80 - e.mx * MINI)}px ${Math.round(60 - e.my * MINI)}px"><div class="pin">${num.get(e.shot)}</div></div>` : "";
+        `background-position:${Math.round(80 - e.mx * MINI)}px ${Math.round(60 - e.my * MINI)}px"><div class="pin${okCls(e)}">${num.get(e.shot)}</div></div>` : "";
       html += `<div class="lk"><img class="shot" src="shot/${shot}?thumb=1" data-full="shot/${shot}" alt="">${mini}` +
-        `<div class="info"><div class="req"><span class="num">${num.get(e.shot)}</span>${esc(r)}</div>` +
-        (others.length ? `<div class="alt">or ${others.map(esc).join(" or ")}</div>` : "") +
+        `<div class="info"><div class="req${passes(e, r) ? " ok" : ""}"><span class="num${okCls(e)}">${num.get(e.shot)}</span>${esc(r)}</div>` +
+        (others.length ? `<div class="alt">or ${others.map((x) => passes(e, x) ? `<span class="ok">${esc(x)}</span>` : esc(x)).join(" or ")}</div>` : "") +
         `<div class="where">${esc(where)} &middot; ${esc(e.time.slice(0, 16))}</div></div>` +
         `<div class="acts"><button class="latest" data-shot="${esc(e.shot)}" title="Quicksave (F5) at that spot first">Use latest save</button>` +
         `<button class="rm" data-shot="${esc(e.shot)}">Remove</button></div></div>`;

@@ -23,6 +23,10 @@ How it works:
   quicksave 33 s later had both.
 - Kept in cache/locked.json. A removed entry stays there marked removed, so a rescan doesn't bring
   it back. Screenshots are only read, never moved or changed.
+- "Open now" (Vatra 2026-12-02: green for what the save says he can open now): each requirement
+  is compared with the newest save, skills from `save.skills` (points + specialization) and traits
+  from `save.traits`. Gear, consumable and companion bonuses aren't in the save, so a check they
+  would pass still shows as locked; the reverse can't happen unless something lowers a skill.
 
 Usage:
   python locked.py           # one pass over the screenshots, then print the list
@@ -201,12 +205,49 @@ def scan():
     return changed
 
 
+_abilities = {"key": None, "value": None}
+
+
+def abilities():
+    """Skills and traits in the newest save: {"save", "skills", "traits"}, cached per save file."""
+    f = ts.latest_save()
+    key = (str(f), f.stat().st_mtime)
+    if _abilities["key"] != key:
+        p = ts.player(ts.load(f))
+        _abilities["value"] = {"save": f.parent.name, "skills": ts.skills(p), "traits": ts.traits(p)}
+        _abilities["key"] = key
+    return _abilities["value"]
+
+
+def _norm(s):
+    return re.sub(r"[^a-z]", "", s.lower())  # "Science!" in the game, Science in the save
+
+
+def passes(req, ab):
+    """True when the save's skills or traits meet a requirement line ("Hack 3", "Trait: Brawny")."""
+    if req.startswith("Trait:"):
+        return _norm(req[6:]) in {_norm(t) for t in ab["traits"]}
+    m = re.match(r"(.*?)\s+(\d+)$", req)
+    if not m:
+        return False
+    have = {_norm(k): v for k, v in ab["skills"].items()}.get(_norm(m.group(1)))
+    return have is not None and have >= int(m.group(2))
+
+
 def state():
     with _lock:
         data = _load()
     entries = [{k: e.get(k) for k in ("shot", "time", "reqs", "map", "pos", "save", "save_offset")} | {"placed": "map" in e}
                for e in data["entries"] if not e.get("removed")]
-    return {"entries": entries, "error": _status["error"], "folders": _status["folders"]}
+    out = {"entries": entries, "error": _status["error"], "folders": _status["folders"]}
+    try:
+        ab = abilities()
+        for e in entries:
+            e["open"] = [r for r in e["reqs"] if passes(r, ab)]
+        out["abilities"] = ab
+    except (OSError, ValueError) as ex:  # no save yet, or a save layout this code doesn't know
+        out["abilities_error"] = f"{type(ex).__name__}: {ex}"
+    return out
 
 
 def remove(name):

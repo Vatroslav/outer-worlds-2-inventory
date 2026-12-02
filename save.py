@@ -27,6 +27,20 @@ Container and Player.dat basics are also documented in swallace17/tow2-save-brid
   `[u32 len][/Game/Blueprints/Item/Inhaler/...][u32 len][class_C]` elsewhere in `Player.dat`,
   before or after the inventory class list depending on the save (the game shows the one in
   inhaler slot 1 in its Inhaler & Gadgets tab, 2026-11-30).
+- Skills (checked 2026-12-02 on all 167 saves, game 1.2.0.1 and 2.1.0): one CSHF record of
+  Player.dat holds two arrays `[u8 24][24 x u32]` back to back, indexed by the game's ESkill enum
+  (mappings: 0 Melee, 1 Guns, 2 Sneak, 3 Lockpick, 4 Engineering, 5 Explosives, 6 Hack, 7 Medical,
+  8 Science, 9 Observation, 10 Speech, 11 Leadership; 12-23 are sub-skills, 0 on every save). The
+  first array is 0 on every save (meaning unknown); the second holds the skill points the player
+  put in. After the respec of 2026-12-02 it read Guns 5, Speech 5, Observation 4, Lockpick 3,
+  Hack 3, Medical 3, Leadership 2, Engineering 1, exactly what the game's skill screen showed.
+  Specialized skills (picked at character creation, +2 each, `Brilliant` gives a third) are a list
+  `[u32 0][u32 n][n x u8 ESkill][u32 0]` in the same record: Guns, Observation, Speech on every
+  save up to the respec, none after it. With it the 2026-11-30 save reads Guns 4, Speech 4,
+  Observation 2, Lockpick 2, the values written down from the game that day. Bonuses from gear,
+  consumables and companions are not in the save (the game adds them at runtime).
+- Traits: `/Game/Blueprints/Traits/<Name>Trait` paths in Player.dat (Brilliant, Witty, Sickly on
+  the saves checked, the three the player picked).
 
 Usage:
   python save.py            # inventory of the newest save
@@ -212,6 +226,51 @@ def inhaler_items(p):
         out.append({"id": None, "path": path, "cls": cls, "kind": "stack", "count": 1, "condition": None,
                     "junk": False, "mod": False, "mods": []})
     return out
+
+
+SKILLS = ["Melee", "Guns", "Sneak", "Lockpick", "Engineering", "Explosives", "Hack", "Medical", "Science",
+          "Observation", "Speech", "Leadership"]  # ESkill 0-11
+SPECIALIZED_BONUS = 2
+# 2 specialized skills, 3 with Brilliant; a 1-byte list also matches elsewhere in the record
+# (2026-12-02: after the respec one read as Melee)
+SPECIALIZED = re.compile(rb"\x00\x00\x00\x00([\x02\x03])\x00\x00\x00", re.S)
+
+
+def _skill_arrays(p):
+    """(record bytes, offset of the first [u8 24]) of the skill arrays; exactly one per save."""
+    hits = []
+    for a, ln in _records(p):
+        r = p[a : a + ln]
+        for i in range(len(r) - 196):
+            if r[i] == 24 and r[i + 97] == 24:
+                v = struct.unpack_from("<24I", r, i + 1) + struct.unpack_from("<24I", r, i + 98)
+                if all(x <= 40 for x in v):
+                    hits.append((r, i))
+    if len(hits) != 1:
+        raise ValueError(f"skill arrays: {len(hits)} candidates")
+    return hits[0]
+
+
+def skills(p):
+    """{skill name: level} = points put in + SPECIALIZED_BONUS for specialized skills. Gear,
+    consumable and companion bonuses are not counted (not in the save)."""
+    r, i = _skill_arrays(p)
+    points = struct.unpack_from(f"<{len(SKILLS)}I", r, i + 98)
+    spec = []
+    for m in SPECIALIZED.finditer(r):
+        n = m.group(1)[0]
+        b = r[m.end() : m.end() + n]
+        if len(set(b)) == n and all(x < len(SKILLS) for x in b) and r[m.end() + n : m.end() + n + 4] == b"\0\0\0\0":
+            spec.append(b)
+    # one list up to the respec, none after; more than one: unknown which, so no bonus (a check can
+    # then show as locked when it isn't, never the other way round)
+    spec = set(spec[0]) if len(spec) == 1 else set()
+    return {name: points[k] + (SPECIALIZED_BONUS if k in spec else 0) for k, name in enumerate(SKILLS)}
+
+
+def traits(p):
+    """Names of the player's traits (e.g. Brilliant)."""
+    return sorted({m.group(1).decode() for m in re.finditer(rb"/Game/Blueprints/Traits/([A-Za-z0-9]+?)Trait\x00", p)})
 
 
 EQUIP = re.compile(r"/(?:WEAP|Armor)/")
