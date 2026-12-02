@@ -144,16 +144,22 @@ h2.toggle:hover { color: #fff; }
 }
 .pin.hl { background: #ffd34a; color: #000; transform: scale(1.5); z-index: 2; }
 /* quest items and collectibles still in the world (worlditems.py) */
-.wi {
-  position: absolute; width: 12px; height: 12px; margin: -6px 0 0 -6px; transform: rotate(45deg);
-  border: 2px solid #fff; box-shadow: 0 0 5px #000; z-index: 1;
+.wi { position: absolute; width: 16px; height: 16px; margin: -8px 0 0 -8px; z-index: 1; }
+.wi i {
+  position: absolute; inset: 2px; transform: rotate(45deg); border: 2px solid #fff; box-shadow: 0 0 5px #000;
 }
-.wi.quest { background: #ffb13b; }
-.wi.collectible { background: #3fd0ff; }
-.wi.container { border-style: dashed; }
-#zoom .wi { width: 16px; height: 16px; margin: -8px 0 0 -8px; }
+.wi.quest i { background: #ffb13b; }
+.wi.collectible i { background: #3fd0ff; }
+.wi.container i { border-style: dashed; }
+#zoom .wi { width: 20px; height: 20px; margin: -10px 0 0 -10px; }
+.wi:hover { z-index: 5; }
+.wi:hover::after {
+  content: attr(data-tip); position: absolute; left: 50%; bottom: calc(100% + 6px); transform: translateX(-50%);
+  white-space: nowrap; background: rgba(7, 12, 22, .95); color: #e6eef7; border: 1px solid var(--line);
+  border-radius: 3px; padding: 3px 8px; font: 15px "TwCenCond"; letter-spacing: .3px; pointer-events: none;
+}
 .legend { color: var(--dim); font-size: 14px; margin: 2px 0 4px; }
-.legend .wi { position: static; display: inline-block; margin: 0 5px 0 10px; vertical-align: -1px; }
+.legend .wi { position: relative; display: inline-block; margin: 0 5px -3px 10px; }
 .lk .mini {
   flex: 0 0 auto; width: 160px; height: 120px; position: relative; border: 1px solid var(--line); border-radius: 2px;
   background-color: #070c16; background-repeat: no-repeat; cursor: zoom-in;
@@ -306,8 +312,8 @@ function mapHtml(code, hl, vh, cap) {
   const pins = locked.entries.filter((e) => e.map === code && e.mx != null).map((e) =>
     `<div class="pin ${e.shot === hl ? "hl" : ""}" style="left:${(e.mx / m.w * 100).toFixed(2)}%;top:${(e.my / m.h * 100).toFixed(2)}%">${num.get(e.shot)}</div>`).join("");
   const items = worldItems(code).map((it) =>
-    `<div class="wi ${it.cat} ${it.where}" title="${WI_NAME[it.cat]}${it.where === "container" ? " in a container" : ""}" ` +
-    `style="left:${(it.mx / m.w * 100).toFixed(2)}%;top:${(it.my / m.h * 100).toFixed(2)}%"></div>`).join("");
+    `<div class="wi ${it.cat} ${it.where}" data-tip="${esc(wiTip(it))}" ` +
+    `style="left:${(it.mx / m.w * 100).toFixed(2)}%;top:${(it.my / m.h * 100).toFixed(2)}%"><i></i></div>`).join("");
   return `<div class="mapbox" data-map="${esc(code)}" style="width:min(${cap}, ${(vh * m.w / m.h).toFixed(1)}vh)">` +
     `<img src="${esc(m.img)}" alt="">${items}${pins}</div>`;
 }
@@ -315,6 +321,12 @@ function mapHtml(code, hl, vh, cap) {
 // Quest items and collectibles still in the world on the parts you've explored (no names: they
 // could give away what's ahead). Only for the region of your newest save.
 const WI_NAME = { quest: "Quest item", collectible: "Collectible" };
+// Hover text: kind, where around it (roof, indoors, table, chest, body...), height and distance
+// from where you stood in your newest save.
+function wiTip(it) {
+  const h = Math.abs(it.dz) <= 1 ? "at your height" : `${Math.abs(it.dz)} m ${it.dz > 0 ? "above" : "below"} you`;
+  return [WI_NAME[it.cat], it.spot, h, `${it.dist} m away`].filter(Boolean).join(" · ");
+}
 function worldItems(code) {
   const w = locked.world;
   return w && w.code === code ? w.items : [];
@@ -324,9 +336,10 @@ function worldLegend(code) {
   if (!w || w.code !== code) return "";
   if (w.error) return `<p class="legend">Items not available: ${esc(w.error)}</p>`;
   const n = (cat) => w.items.filter((it) => it.cat === cat).length;
-  return `<p class="legend"><span class="wi quest"></span>${n("quest")} quest items` +
-    `<span class="wi collectible"></span>${n("collectible")} collectibles` +
-    ` &middot; dashed: in a container${w.pending ? " &middot; reading the newest save..." : ""}</p>`;
+  return `<p class="legend"><span class="wi quest"><i></i></span>${n("quest")} quest items` +
+    `<span class="wi collectible"><i></i></span>${n("collectible")} collectibles` +
+    ` &middot; dashed: in a container &middot; hover for where, height and distance (from your last save)` +
+    `${w.pending ? " &middot; reading the newest save..." : ""}</p>`;
 }
 
 function openMap(code, shot) {

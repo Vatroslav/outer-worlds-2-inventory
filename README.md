@@ -58,8 +58,10 @@ F12 stays your normal screenshot key.
 - The map of the region you're in also shows the quest items and collectibles still lying there
   (orange: quest item, blue: collectible, dashed: in a container), only on explored ground and
   without names. They come from the game's level data; the ones you've taken are left out using
-  your newest save, so the map updates with every save. Not included: items from random loot
-  and items a character carries. Details in `worlditems.py`.
+  your newest save, so the map updates with every save. Hover a marker for a hint where it is
+  (on a roof, indoors, on a table or shelf, in a chest, on a body ... read from what lies around
+  it in the level), and how far above or below and how far away it is from where you last saved.
+  Not included: items from random loot and items a character carries. Details in `worlditems.py`.
 - The map comes from a save: the first quicksave (F5) or manual save made within 45 seconds after
   F12, picked up as soon as the game has written it; otherwise the save closest in time.
   Autosaves sometimes lack the map, so quicksave. "Use latest save" on an entry takes your newest

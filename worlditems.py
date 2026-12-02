@@ -37,6 +37,7 @@ Usage:
   python worlditems.py [code]    # counts for the newest save (no item names)
 """
 
+import math
 import pickle
 import re
 import struct
@@ -172,6 +173,67 @@ def _scan_cell(p):
     return found
 
 
+def _landmarks(p):
+    """[(x, y, z cm, lowercase text)] of the cell's actors: actor name and static mesh name, e.g.
+    "ts_core_ext_roof_4m_172 prot_crate_roof_4m"."""
+    out = []
+    for a, e in enumerate(p.z.exports):
+        if e["outer"] != p.level:
+            continue
+        loc, mesh = None, ""
+        for j in p.children.get(a, []):
+            n = p.native(j)
+            if not n or not n.endswith("Component") or not usmap.mappings().schema(n):
+                continue
+            try:
+                v = p.read(j, n)
+            except Exception:
+                continue
+            if v.get("RelativeLocation") and ("AttachParent" not in v or loc is None):
+                loc = struct.unpack("<3d", v["RelativeLocation"])
+            if n == "StaticMeshComponent" and v.get("StaticMesh") and not mesh:
+                mesh = (p.ref(v["StaticMesh"][1]) or "").rsplit("/", 1)[-1]
+        if loc:
+            out.append((*loc, f"{e['name']} {mesh}".lower()))
+    return out
+
+
+CONTAINER_WORDS = (("corpse", "on a body"), ("chest", "in a chest"), ("bag", "in a bag"),
+                   ("crate", "in a crate"), ("locker", "in a locker"), ("safe", "in a safe"))
+
+
+def spot(pos, marks, where, actor_name=""):
+    """Short hint where the item is, from what lies around it in the level (cm; checked 2026-12-02
+    on a collectible on a roof: roof tiles 1.9 m below it, wall tops 2.9 m below)."""
+    x, y, z = pos
+    near = [(math.hypot(mx - x, my - y) / 100, (mz - z) / 100, t) for mx, my, mz, t in marks]
+
+    def has(pat, h, lo, hi):
+        return any(d <= h and lo <= dz <= hi and pat.search(t) for d, dz, t in near)
+
+    parts = []
+    if where == "container":
+        a = actor_name.lower()
+        parts.append(next((s for w, s in CONTAINER_WORDS if w in a), "in a container"))
+    if has(ROOF, 3, -3.5, 0.2):
+        parts.append("on a roof")
+    else:
+        inside = has(INSIDE, 4, -1, 6)
+        if has(SHELF, 1.2, -2, 0.3):
+            parts.append("on a shelf")
+        elif has(TABLE, 1.2, -1.5, 0.3):
+            parts.append("on a table")
+        parts.append("indoors" if inside else "outdoors" if where == "ground" and not parts else "")
+    return ", ".join(p for p in parts if p)
+
+
+# whole words in actor and mesh names ("portable" is no table; tile kit interiors are *_int_*)
+ROOF = re.compile(r"roof")
+INSIDE = re.compile(r"(?<![a-z])int(?![a-z])|interior|ceil")
+SHELF = re.compile(r"(?<![a-z])shel(?:f|ves)")
+TABLE = re.compile(r"(?<![a-z])(?:side|coffee|dining|lab|office|work|end)?(?:tables?|desks?|counters?|workbench)(?![a-z])")
+
+
 def _scan(code):
     s = game.store()
     lower = {k.lower(): i for k, i in s.files.items()}
@@ -202,12 +264,16 @@ def _scan(code):
         p = _Pkg(s.read_chunk(idx))
         if not any(ANY.search(n) for n in p.imp):
             continue
+        marks = None
         for a, path, where in _scan_cell(p):
             loc, guid = p.place(a)
             if loc is None:
                 continue
+            if marks is None:
+                marks = _landmarks(p)
             out.append({"item": path, "cat": category(path), "where": where, "pos": loc,
-                        "guid": guid, "start": all(layers.get(n) == 2 for n in names)})
+                        "guid": guid, "start": all(layers.get(n) == 2 for n in names),
+                        "spot": spot(loc, marks, where, p.z.exports[a]["name"])})
     return out
 
 
@@ -383,8 +449,10 @@ def _inside(b, x, y):
 
 
 def visible(code, d):
-    """Items still in the world and on explored ground: [{pos, cat, where}] (no names)."""
+    """Items still in the world and on explored ground: [{pos, cat, where, spot, dz, dist}] (no
+    names; dz and dist in metres from where the player stood in this save)."""
     items = static(code)
+    me = ts.position(ts.player(d))
     off = gone(d, code)
     empty = emptied(_level(d, code))
     had = ever_had(d) if any(i["where"] == "container" for i in items) else set()
@@ -399,7 +467,8 @@ def visible(code, d):
             continue
         x, y, _z = it["pos"]
         if seen(x, y):
-            out.append({"pos": it["pos"], "cat": it["cat"], "where": it["where"]})
+            out.append({"pos": it["pos"], "cat": it["cat"], "where": it["where"], "spot": it.get("spot", ""),
+                        "dz": round((it["pos"][2] - me[2]) / 100), "dist": round(math.dist(it["pos"], me) / 100)})
     return out
 
 
