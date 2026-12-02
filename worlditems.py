@@ -215,16 +215,20 @@ def spot(pos, marks, where, actor_name=""):
     if where == "container":
         a = actor_name.lower()
         parts.append(next((s for w, s in CONTAINER_WORDS if w in a), "in a container"))
-    if has(ROOF, 3, -3.5, 0.2):
+    if where == "ground":  # what it lies on, if anything
+        for pat, h, lo, text in SUPPORTS:
+            if has(pat, h, lo, 0.3):
+                parts.append(text)
+                break
+    # interior pieces around it win over a roof below: an upper floor stands on the roof of the one
+    # below (a table "on a roof" was a table upstairs)
+    if has(INSIDE, 4, -1, 6):
+        parts.append("indoors")
+    elif has(ROOF, 3, -3.5, 0.2):
         parts.append("on a roof")
-    else:
-        inside = has(INSIDE, 4, -1, 6)
-        if has(SHELF, 1.2, -2, 0.3):
-            parts.append("on a shelf")
-        elif has(TABLE, 1.2, -1.5, 0.3):
-            parts.append("on a table")
-        parts.append("indoors" if inside else "outdoors" if where == "ground" and not parts else "")
-    return ", ".join(p for p in parts if p)
+    elif where == "ground":
+        parts.append("outdoors")
+    return ", ".join(parts)
 
 
 # whole words in actor and mesh names ("portable" is no table; tile kit interiors are *_int_*)
@@ -232,6 +236,12 @@ ROOF = re.compile(r"roof")
 INSIDE = re.compile(r"(?<![a-z])int(?![a-z])|interior|ceil")
 SHELF = re.compile(r"(?<![a-z])shel(?:f|ves)")
 TABLE = re.compile(r"(?<![a-z])(?:side|coffee|dining|lab|office|work|end)?(?:tables?|desks?|counters?|workbench)(?![a-z])")
+CRATE = re.compile(r"(?<![a-z])(?:box|boxes|crates?|pallets?)(?![a-z])")
+BARREL = re.compile(r"(?<![a-z])barrels?(?![a-z])")
+# (pattern, max horizontal m, lowest m below the item, text); checked 2026-12-02 on a collectible
+# 12 m above the player that looked like it floated: farm boxes 0.1 m away, 0.5 and 1.0 m below
+SUPPORTS = ((SHELF, 1.2, -2, "on a shelf"), (TABLE, 1.2, -1.5, "on a table"),
+            (CRATE, 1.0, -1.5, "on a crate"), (BARREL, 1.0, -1.5, "on a barrel"))
 
 
 def _scan(code):
@@ -249,7 +259,7 @@ def _scan(code):
             layers[e["name"]] = main.read(i, n).get("InitialRuntimeState") or 0
         elif n == "WorldPartitionRuntimeLevelStreamingCell":
             cells.append(main.read(i, n))
-    out = []
+    live = []  # (package index, starts active, content bounds (minx, miny, minz, maxx, maxy, maxz) cm)
     for c in cells:
         if c.get("bIsHLOD"):
             continue
@@ -261,19 +271,38 @@ def _scan(code):
         idx = lower.get("../../../arkansas/content/" + pkg[len("/Game/"):].lower() + ".umap") if pkg else None
         if idx is None:
             continue
+        box = None
+        rd = c.get("RuntimeCellData")
+        if rd and rd[1] > 0:
+            b = main.read(rd[1] - 1, "WorldPartitionRuntimeCellDataHashSet").get("ContentBounds")
+            box = struct.unpack("<6d", b[:48]) if b else None
+        live.append((idx, all(layers.get(n) == 2 for n in names), box))
+    out = []
+    for idx, start, _box in live:
         p = _Pkg(s.read_chunk(idx))
         if not any(ANY.search(n) for n in p.imp):
             continue
-        marks = None
         for a, path, where in _scan_cell(p):
             loc, guid = p.place(a)
-            if loc is None:
+            if loc is not None:
+                out.append({"item": path, "cat": category(path), "where": where, "pos": loc,
+                            "guid": guid, "start": start, "_actor": p.z.exports[a]["name"]})
+    # what lies around an item may sit in a neighbouring cell (2026-12-02: the boxes under a
+    # collectible were in another cell than the collectible), so read every cell that starts
+    # active and whose content reaches within 8 m of the item
+    marks = {}
+    for it in out:
+        x, y, _z = it["pos"]
+        near = []
+        for idx, start, box in live:
+            if not start or box is None:
                 continue
-            if marks is None:
-                marks = _landmarks(p)
-            out.append({"item": path, "cat": category(path), "where": where, "pos": loc,
-                        "guid": guid, "start": all(layers.get(n) == 2 for n in names),
-                        "spot": spot(loc, marks, where, p.z.exports[a]["name"])})
+            # 2D grid cells (bIs2D) carry 0 for both z bounds, so only x and y are compared
+            if box[0] - 800 <= x <= box[3] + 800 and box[1] - 800 <= y <= box[4] + 800:
+                if idx not in marks:
+                    marks[idx] = _landmarks(_Pkg(s.read_chunk(idx)))
+                near += marks[idx]
+        it["spot"] = spot(it["pos"], near, it["where"], it.pop("_actor"))
     return out
 
 
