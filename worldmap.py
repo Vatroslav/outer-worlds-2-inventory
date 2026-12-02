@@ -17,7 +17,10 @@ newest save is lifted, with world positions placed on it.
   2048 px is rebuilt into cache/assets/maps/.
 - Fog of war: save blob FOW_<code>_MapInformation_<area>_<floor>_<hash>.blob. After its name: f32
   cell size (cm), u32 n, u32 bands, 4 doubles bounds (same order as the map bounds), u32 byte count,
-  then bands of 8 rows: byte [(y // 8) * n + x], bit y % 8 set = cell (x, y) lifted.
+  then bands of 8 rows: byte [(y // 8) * n + x], bit y % 8 set = cell (x, y) lifted. Byte count is
+  always n * bands. A blob written by patch 2.1.0 (byte 14 of the blob 0x28 instead of 0x27) has an
+  extra u32 (0 on the one checked, meaning unknown) before the byte count; blobs the game has not
+  rewritten since keep the old layout (2026-12-02).
 """
 
 import struct
@@ -167,10 +170,15 @@ def fog(d, code, inf):
         if k.lower().startswith(prefix):
             b = d[st : st + sz]
             q = b.index(k[: -len(".blob")].encode() + b"\x00") + len(k) - len(".blob") + 1
-            _cell, n, _bands = struct.unpack_from("<fII", b, q)
+            _cell, n, bands = struct.unpack_from("<fII", b, q)
             bounds = struct.unpack_from("<4d", b, q + 12)
-            (nbytes,) = struct.unpack_from("<I", b, q + 44)
-            g = b[q + 48 : q + 48 + nbytes]
+            at = q + 44
+            if struct.unpack_from("<I", b, at)[0] != n * bands:  # 2.1.0 layout: one u32 more
+                at += 4
+            (nbytes,) = struct.unpack_from("<I", b, at)
+            if nbytes != n * bands:
+                raise ValueError(f"{k}: fog of war {nbytes} bytes, expected {n * bands}")
+            g = b[at + 4 : at + 4 + nbytes]
             m = Image.new("L", (n, n))
             m.putdata([255 if g[(y // 8) * n + x] >> (y % 8) & 1 else 0 for y in range(n) for x in range(n)])
             return m, bounds

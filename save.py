@@ -7,7 +7,8 @@ Container and Player.dat basics are also documented in swallace17/tow2-save-brid
   (SavedState.dat), so the LAST entry of a name is the live one.
 - Player position: 3 doubles (cm) at payload+46 of `Player.dat`.
 - Inventory: the `CSHF` record in `Player.dat` whose payload starts with `01 02 0b` [u32 count]
-  holds entries `02 00 00 00 01 00 00 00 [u32 object id] 01 0b 01 00 ...` (mod items have one
+  (`01 02 0c` from patch 2.1.0, 2026-12-02: the third byte went up on several records, the
+  entries stayed byte for byte the same) holds entries `02 00 00 00 01 00 00 00 [u32 object id] 01 0b 01 00 ...` (mod items have one
   extra byte 02 after the id, shifting the rest by one). Byte +30 is flags (bit 4 = junk: set on
   Item/Junk items and on gear the player marked as junk - a Light Revolver in the game's Junk tab,
   2026-11-30). Byte +34 is 1 or 2 (2 on gear but also on a crafting material, meaning unknown).
@@ -135,7 +136,8 @@ def inventory(p):
     """Inventory entries: dict(id, path, cls, kind, count, condition, junk, mod, mods)."""
     rec = None
     for a, ln in _records(p):
-        if p[a : a + 3] == b"\x01\x02\x0b":
+        # third byte 0b up to 1.2.0.1, 0c from 2.1.0: not checked, the entry head identifies it
+        if p[a : a + 2] == b"\x01\x02":
             m = ENTRY_HEAD.search(p, a + 7, a + 40)
             if m:
                 rec = (a, ln, m.start())
