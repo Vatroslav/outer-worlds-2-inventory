@@ -46,3 +46,8 @@ MSIX, and new files it writes under AppData land in its private copy.
   file `igre/the-outer-worlds-2.md`, section "QUACK".
 - Run: `start.bat` (watcher), `pythonw app.py --open` (window now), `python app.py --window
   --selftest` (opens the window against a running server, counts tiles, closes).
+- Restarting the watcher from a Claude session: only through Explorer, i.e. `Start-Process
+  explorer.exe` with the quoted path of the Startup folder's `QUACK.lnk` as its argument, so Explorer
+  is the parent. `Start-Process` on the `.lnk`
+  itself (or on `start.bat`) makes the watcher a child of the session, and it dies with no log line
+  when the session is archived (2026-12-02: started 22:49, gone when the session closed at 23:00).
