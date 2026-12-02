@@ -3,9 +3,11 @@
 Windows companion app: local server + pywebview window showing the inventory from the newest save,
 styled with tiles, icons and fonts extracted from the game install, plus the Locked, map items and
 Read aloud views. Python, no build step. Named QUACK on 2026-12-02 (Vatra's pick); before that
-"TOW2 Inventory". The repo folder, the Startup shortcut (`TOW2 Inventory.lnk`), the taskbar ID
-and the localStorage keys keep the old names on purpose: renaming them breaks paths, pins and
-saved filters.
+"TOW2 Inventory", repo and folder `outer-worlds-2-inventory`, Startup shortcut
+`TOW2 Inventory.lnk` (now `QUACK.lnk`, start in this folder). The taskbar ID and the localStorage
+keys keep the old names on purpose: renaming them breaks pins and saved filters. Changing the
+Startup shortcut from a Claude session needs a script started through Explorer: Claude Desktop is
+MSIX, and new files it writes under AppData land in its private copy.
 
 ## Rules
 
@@ -41,6 +43,6 @@ saved filters.
   usmap mappings from `usmap.py`; the `.usmap` (Nexus mod 103) lives in `cache/mappings/`, not in
   the repo. Every item CDO must read to exactly 4 bytes before its end, otherwise the layout is off.
 - Vatra's notes about the game, the app's decisions and what is still unverified: `~/github/gaming`,
-  file `igre/the-outer-worlds-2.md`, section "Inventar app".
+  file `igre/the-outer-worlds-2.md`, section "QUACK".
 - Run: `start.bat` (watcher), `pythonw app.py --open` (window now), `python app.py --window
   --selftest` (opens the window against a running server, counts tiles, closes).
