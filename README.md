@@ -55,8 +55,8 @@ F12 stays your normal screenshot key.
 - On top, the region map with every entry numbered; click a map to enlarge it. The map is the
   game's own map image, shown only where the fog of war in your newest save is lifted, so it shows
   nothing you haven't explored. Needs the mappings file (see below).
-- The map comes from a save: a quicksave (F5) or manual save made within 90 seconds after F12 wins,
-  otherwise the save closest in time. Autosaves sometimes lack the map, so quicksave. "Use latest
+- The map comes from a save: the first quicksave (F5) or manual save made within 45 seconds after
+  F12, picked up as soon as the game has written it; otherwise the save closest in time. Autosaves sometimes lack the map, so quicksave. "Use latest
   save" on an entry takes your newest save instead: quicksave at the spot, then click it.
 - Needs the Windows OCR language pack for English (en-US) and the `winocr` package; the app
   installs the package itself when it is missing.

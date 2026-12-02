@@ -10,9 +10,9 @@ How it works:
   first real screenshot (2026-12-01) the two red requirement lines had 21-27 % red pixels, every
   other line 0 %. Screenshots without such a line are ignored, so F12 stays a normal screenshot key.
   Not checked yet: dialogue checks, and screenshots where the prompt sits on a red background.
-- Map and position come from a save: a quicksave or manual save made within PLACE_AFTER seconds
-  after the screenshot wins (the match waits that long); otherwise the save closest in time (within
-  SAVE_WINDOW). The "Use latest save" button takes the newest save instead (after F5). The map is
+- Map and position come from a save: the first quicksave or manual save made within PLACE_AFTER
+  seconds after the screenshot, taken as soon as the game has finished writing it (SETTLE); when
+  none comes by then, the save closest in time (within SAVE_WINDOW). The "Use latest save" button takes the newest save instead (after F5). The map is
   the game's internal code (e.g. 0201_PI). Autosaves can lack it: on 2026-12-01 two autosaves made
   around a door had no `_AreaMusicData` and positions near 0,0 (an interior, probably), while the
   quicksave 33 s later had both.
@@ -42,7 +42,10 @@ SHOT_NAME = re.compile(r"^(\d{14})_\d+\.(?:jpg|png)$")
 REQ = re.compile(r"^(?:Trait:\s*\S.*|[A-Za-z][A-Za-z .'!-]*?\s\d{1,3})$")
 RED_SHARE = 0.08
 SAVE_WINDOW = 600  # s
-PLACE_AFTER = 90  # s
+# s: how long an entry waits for a quicksave; F5 came 3-34 s after the screenshot (6 entries,
+# 2026-12-01/02). A later F5 still works through "Use latest save".
+PLACE_AFTER = 45
+SETTLE = 2  # s since the game last wrote a save before it is read
 
 _lock = threading.Lock()
 _status = {"error": None, "folders": 0}
@@ -106,13 +109,23 @@ def requirements(img):
     return out
 
 
+def save_after(t):
+    """The first quicksave or manual save made up to PLACE_AFTER s after t that the game has
+    finished writing, or None."""
+    now = time.time()
+    saves = [(f.stat().st_mtime, f) for f in ts.SAVES.glob("*/SaveGame.dat")
+             if not f.parent.name.startswith("Autosave")]
+    after = [(mt, f) for mt, f in saves if 0 <= mt - t <= PLACE_AFTER and now - mt >= SETTLE]
+    return min(after, key=lambda x: x[0])[1] if after else None
+
+
 def pick_save(t):
-    """A quicksave or manual save made up to PLACE_AFTER s after t, else the save closest to t."""
-    saves = [(f.stat().st_mtime - t, f) for f in ts.SAVES.glob("*/SaveGame.dat")]
-    after = [(dt, f) for dt, f in saves if 0 <= dt <= PLACE_AFTER and not f.parent.name.startswith("Autosave")]
-    if after:
-        return min(after, key=lambda x: x[0])[1]
-    near = [(abs(dt), f) for dt, f in saves if abs(dt) <= SAVE_WINDOW]
+    """save_after(t), else the save closest to t."""
+    f = save_after(t)
+    if f:
+        return f
+    saves = [(abs(f.stat().st_mtime - t), f) for f in ts.SAVES.glob("*/SaveGame.dat")]
+    near = [(dt, f) for dt, f in saves if dt <= SAVE_WINDOW]
     return min(near, key=lambda x: x[0])[1] if near else None
 
 
@@ -169,8 +182,11 @@ def scan():
                          "reqs": reqs, "removed": False}
                     )
         for e in data["entries"]:
-            if "map" not in e and now - e["t"] >= PLACE_AFTER:
-                e.update(place(e["t"]))
+            if "map" in e:
+                continue
+            f = save_after(e["t"])
+            if f or now - e["t"] >= PLACE_AFTER:  # the quicksave is there, or waited long enough
+                e.update(place(e["t"], f))
                 changed = True
         if changed:
             _write(data)
