@@ -279,8 +279,16 @@ async function poll() {
   } catch (e) {
     $("dot").classList.add("off");
   }
-  if (state) $("saved").textContent = `Last save ${ago(mtime)} (${state.saved.slice(11)})`;
+  showSaved();
   setTimeout(poll, 1500);
+}
+
+// Status line: when the last save was, plus a note while the Locked map reads a newer save
+// (in the status line, not in the map legend, so the legend doesn't jump to a second line).
+function showSaved() {
+  if (!state) return;
+  const reading = locked && locked.world && locked.world.pending ? " · reading the newest save..." : "";
+  $("saved").textContent = `Last save ${ago(mtime)} (${state.saved.slice(11)})${reading}`;
 }
 
 // --- views: Inventory / Locked ---------------------------------------------------------------
@@ -345,8 +353,7 @@ function worldLegend(code) {
   const n = (cat) => w.items.filter((it) => it.cat === cat).length;
   return `<p class="legend"><span class="wi quest"><i></i></span>${n("quest")} quest items` +
     `<span class="wi collectible"><i></i></span>${n("collectible")} collectibles` +
-    ` &middot; dashed: in a container &middot; hover for where, distance, direction and height (from your last save)` +
-    `${w.pending ? " &middot; reading the newest save..." : ""}</p>`;
+    ` &middot; dashed: in a container &middot; hover for where, distance, direction and height (from your last save)</p>`;
 }
 
 function openMap(code, shot) {
@@ -439,6 +446,7 @@ async function pollLocked(again = true) {
       lockedJson = text; locked = JSON.parse(text);
       $("lockedCount").textContent = locked.entries.length || "";
       if (view === "locked") renderLocked();
+      showSaved();
     }
   } catch (e) { /* the inventory poll shows the connection state */ }
   if (again) setTimeout(pollLocked, 3000);
