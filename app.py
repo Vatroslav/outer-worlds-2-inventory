@@ -531,13 +531,40 @@ WINDOW_GEO = CACHE / "window.json"
 
 
 def running_exes():
-    import subprocess
+    """Lowercase names of running processes, read in this process through the Windows API
+    (Toolhelp snapshot). Not tasklist: a new tasklist.exe every 5 s gets caught by Windows shutdown,
+    which no longer lets new processes start, and shows a "tasklist.exe - Application Error
+    (0xc0000142)" dialog (2026-12-03)."""
+    import ctypes
+    from ctypes import wintypes
 
-    out = subprocess.run(
-        ["tasklist", "/FO", "CSV", "/NH"], capture_output=True, text=True, errors="replace",
-        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-    ).stdout
-    return {line.split('","')[0].strip('"').lower() for line in out.splitlines() if line}
+    class PROCESSENTRY32W(ctypes.Structure):
+        _fields_ = [("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD),
+                    ("th32ProcessID", wintypes.DWORD), ("th32DefaultHeapID", ctypes.c_size_t),
+                    ("th32ModuleID", wintypes.DWORD), ("cntThreads", wintypes.DWORD),
+                    ("th32ParentProcessID", wintypes.DWORD), ("pcPriClassBase", ctypes.c_long),
+                    ("dwFlags", wintypes.DWORD), ("szExeFile", ctypes.c_wchar * 260)]
+
+    k32 = ctypes.WinDLL("kernel32")
+    k32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    k32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+    k32.Process32FirstW.argtypes = [wintypes.HANDLE, ctypes.POINTER(PROCESSENTRY32W)]
+    k32.Process32NextW.argtypes = [wintypes.HANDLE, ctypes.POINTER(PROCESSENTRY32W)]
+    k32.CloseHandle.argtypes = [wintypes.HANDLE]
+    snap = k32.CreateToolhelp32Snapshot(0x2, 0)  # TH32CS_SNAPPROCESS
+    if snap is None or snap == wintypes.HANDLE(-1).value:
+        raise OSError("CreateToolhelp32Snapshot failed")
+    names = set()
+    try:
+        entry = PROCESSENTRY32W()
+        entry.dwSize = ctypes.sizeof(PROCESSENTRY32W)
+        ok = k32.Process32FirstW(snap, ctypes.byref(entry))
+        while ok:
+            names.add(entry.szExeFile.lower())
+            ok = k32.Process32NextW(snap, ctypes.byref(entry))
+    finally:
+        k32.CloseHandle(snap)
+    return names
 
 
 def app_icon():
@@ -635,7 +662,11 @@ def window_main(keep=False, selftest=False):
         last = time.time()
         while True:
             time.sleep(5)
-            if running_exes() & GAME_EXES:
+            try:
+                seen = bool(running_exes() & GAME_EXES)
+            except OSError:
+                seen = True  # can't tell: keep the window
+            if seen:
                 last = time.time()
             elif not keep and time.time() - last > 60:
                 save_geo()
