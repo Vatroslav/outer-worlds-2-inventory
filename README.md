@@ -18,9 +18,12 @@ so it looks like the game.
   blue; mods on their orange grid tile). This needs the mappings file, see below. Items that are
   new or whose count changed glow briefly.
 - Category filters and search; the window remembers its position and size.
+- Views in this order: **Map**, **Locked**, **Inventory**, **Read**.
+- **Map** view: the region map with where you last saved, your own notes, the Locked spots and the
+  quest items and collectibles still lying around (see below).
 - **Locked** view: locks and checks you can't pass yet, picked up from your Steam screenshots (see
   below).
-- **Read aloud** view: play and pause for a separate read-aloud program (see below).
+- **Read** view: play and pause for a separate read-aloud program (see below).
 - **Save backups**: every save the game writes is copied into `save-backups/` (see below).
 
 It only reads files. Saves and the game install are never changed, and nothing is injected into
@@ -45,6 +48,29 @@ the game.
 The first start extracts icons, tile art and fonts into `cache/` (git-ignored), and again after a
 game update.
 
+### Map: your notes, Locked spots and items
+
+The game's own map image, shown only where the fog of war in your newest save is lifted, so it
+shows nothing you haven't explored. The region you're in is always open; other regions (the ship,
+places you've left) open with a click on their heading. Needs the mappings file (see below).
+
+- **You**: a blue dot where you stood in your newest save; it moves with every save.
+- **Your notes**: the game's map only takes one waypoint without text, so notes live here. Click
+  the map, pick Danger, Come back or Note, type a few words (optional) and press Enter. Click your
+  own dot to put a note where you stand. Click a note to change or remove it (Remove asks twice).
+  Notes are kept in `cache/markers.json` (git-ignored) in world coordinates, so they stay on their
+  spot as the explored part of the map grows; a removed note is only flagged, not deleted.
+- **Locked spots**: numbered like in the Locked view (green: open now); click one to jump to its
+  entry there. "show on map" (or the small map) on a Locked entry jumps back here.
+- **Quest items and collectibles** still lying in the region you're in
+  (orange: quest item, blue: collectible, dashed: in a container), only on explored ground and
+  without names. They come from the game's level data; the ones you've taken are left out using
+  your newest save, so the map updates with every save. Hover a marker for a hint where it is
+  (on a roof, indoors, on a table or shelf, in a chest, on a body ... read from what lies around
+  it in the level), how far away and in which direction (N is up on the map), and how far above
+  or below it is, from where you last saved.
+  Not included: items from random loot and items a character carries. Details in `worlditems.py`.
+
 ### Locked: checks to come back to
 
 When you find a lock or a check you can't pass yet, press F12 (Steam screenshot) while the prompt is
@@ -55,18 +81,8 @@ F12 stays your normal screenshot key.
 
 - Each entry shows the screenshot (click to enlarge), a small map around the spot, the other ways
   through that check, the map code and the time. "Remove" (click twice) hides an entry for good.
-- On top, the region map with every entry numbered; click a map to enlarge it. The map is the
-  game's own map image, shown only where the fog of war in your newest save is lifted, so it shows
-  nothing you haven't explored. Needs the mappings file (see below).
-- The map of the region you're in also shows the quest items and collectibles still lying there
-  (orange: quest item, blue: collectible, dashed: in a container), only on explored ground and
-  without names. They come from the game's level data; the ones you've taken are left out using
-  your newest save, so the map updates with every save. Hover a marker for a hint where it is
-  (on a roof, indoors, on a table or shelf, in a chest, on a body ... read from what lies around
-  it in the level), how far away and in which direction (N is up on the map), and how far above
-  or below it is, from where you last saved.
-  Not included: items from random loot and items a character carries. Details in `worlditems.py`.
-- The map comes from a save: the first quicksave (F5) or manual save made within 45 seconds after
+  The small map and "show on map" open the Map view with that entry's spot highlighted.
+- The spot comes from a save: the first quicksave (F5) or manual save made within 45 seconds after
   F12, picked up as soon as the game has written it; otherwise the save closest in time.
   Autosaves sometimes lack the map, so quicksave. "Use latest save" on an entry takes your newest
   save instead: quicksave at the spot, then click it.
@@ -77,7 +93,7 @@ F12 stays your normal screenshot key.
 
 ### Read aloud
 
-The third view is a play / pause button and the text for a separate read-aloud program (not part
+The Read view is a play / pause button and the text for a separate read-aloud program (not part
 of this repository). The app talks to it through a small local interface on 127.0.0.1:8773:
 `GET /state` returns `{"state": "playing" | "paused" | "idle", "text", "time", "shot"}`,
 `POST /play` resumes or reads the last text again, `POST /pause` pauses, and `POST /volume` with
@@ -127,7 +143,8 @@ are binary blueprint properties, not text.
   properties, following each item's parent blueprints up to its native class).
 - `locked.py` reads the game's Steam screenshots for red requirements (Windows OCR through
   `winocr`) and pairs each with the nearest save. `worldmap.py` rebuilds the region map from the
-  game's virtual texture, reads the map bounds and the save's fog of war, and places the entries.
+  game's virtual texture, reads the map bounds and the save's fog of war, and places the entries,
+  your position and your notes (`markers.py`).
 - `backup.py` copies new saves into `save-backups/`.
 - `app.py` joins the two, serves `index.html` and runs the window (pywebview) and the game watcher.
 

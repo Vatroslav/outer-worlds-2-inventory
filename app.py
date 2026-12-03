@@ -13,6 +13,9 @@ How it works:
 - Locked view: locked.py reads new Steam screenshots in the background (/locked, /shot/<name>,
   POST /locked/remove, POST /locked/latest-save); worldmap.py adds the region map, shown only where
   the fog of war is lifted, with each entry's spot on it.
+- Map view: the same region map from /locked, plus where you stood in the newest save and your own
+  markers (markers.py; POST /markers/add {code, u, v, kind, text}, /markers/edit {id, kind, text},
+  /markers/remove {id}).
 - Read aloud view: play and pause for the separate read-aloud reader (/reader/state,
   POST /reader/play, POST /reader/pause, POST /reader/volume; see reader_call). The app can start
   the reader too (reader-start.txt, see start_reader).
@@ -499,6 +502,23 @@ class Handler(SimpleHTTPRequestHandler):
         if self.path in actions and self.headers.get("X-TOW2") == "1":
             name = self.rfile.read(int(self.headers.get("Content-Length", 0))).decode("utf-8")
             ok = actions[self.path](name)
+            self._send(200 if ok else 404, "application/json", b"{}")
+        elif self.path in ("/markers/add", "/markers/edit", "/markers/remove") and self.headers.get("X-TOW2") == "1":
+            import markers
+            import worldmap
+
+            try:
+                b = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
+                if self.path == "/markers/add":
+                    xy = worldmap.click_to_world(str(b["code"]), float(b["u"]), float(b["v"]))
+                    ok = xy is not None and bool(markers.add(b["code"], *xy, b["kind"], b.get("text")))
+                elif self.path == "/markers/edit":
+                    ok = markers.edit(str(b["id"]), b["kind"], b.get("text"))
+                else:
+                    ok = markers.remove(str(b["id"]))
+            except (ValueError, KeyError, TypeError):
+                self._send(400, "application/json", b"{}")
+                return
             self._send(200 if ok else 404, "application/json", b"{}")
         elif self.path in ("/reader/play", "/reader/pause") and self.headers.get("X-TOW2") == "1":
             code, _body = reader_call("POST", self.path[len("/reader") :])

@@ -1,8 +1,9 @@
 # QUACK (Questionably Useful Auxiliary Companion Kit) for The Outer Worlds 2
 
 Windows companion app: local server + pywebview window showing the inventory from the newest save,
-styled with tiles, icons and fonts extracted from the game install, plus the Locked, map items and
-Read aloud views. Python, no build step. Named QUACK on 2026-12-02 (Vatra's pick); before that
+styled with tiles, icons and fonts extracted from the game install. Views, in this order since
+2026-12-03 (Vatra's pick): Map (region map, your position, your own notes, Locked spots, map items),
+Locked, Inventory, Read (was "Read aloud"; the view id stays `reader`). Python, no build step. Named QUACK on 2026-12-02 (Vatra's pick); before that
 "TOW2 Inventory", repo and folder `outer-worlds-2-inventory`, Startup shortcut
 `TOW2 Inventory.lnk` (now `QUACK.lnk`, start in this folder). The taskbar ID and the localStorage
 keys keep the old names on purpose: renaming them breaks pins and saved filters. Changing the
@@ -35,6 +36,9 @@ MSIX, and new files it writes under AppData land in its private copy.
   fog of war: `worldmap.py` docstring; the full map image (`cache/assets/maps/<code>.png`) shows
   unexplored places and must never be shown or described to Vatra, only the fogged crop. Steam screenshots are only
   read.
+- Vatra's own notes on the map: `markers.py`, data in `cache/markers.json` (git-ignored on
+  purpose: the repo is public). Test servers use `--markers=cache/markers-test.json` so they never
+  touch his notes (launch config `tow2-quack-test-markers` in the gaming repo).
 - Quest items and collectibles on the region map (level cells, data layers, actor GUIDs, picked-up
   state in the save): `worlditems.py` docstring; cache in `cache/worlditems/`. Item names and
   places never go to the page or to chat: the page gets only spot, category and ground/container. Never send simulated keys or clicks to the game (a test elsewhere that simulated F8

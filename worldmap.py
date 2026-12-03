@@ -1,5 +1,7 @@
-"""Region map for the Locked view: the game's own map image, shown only where the fog of war in the
-newest save is lifted, with world positions placed on it.
+"""Region map for the Map view (and the Locked view's mini maps): the game's own map image, shown only
+where the fog of war in the newest save is lifted, with world positions placed on it: Locked entries,
+quest items and collectibles (worlditems.py), your own markers (markers.py) and where you stood in
+the newest save.
 
 - Map data: /Game/Maps/MapInformationData/<code>_MapInformation (class MapInformation; needs the
   usmap mappings). Areas -> Floors hold MapImage, MapMinBounds and MapMaxBounds (Vector2D, cm). The
@@ -76,6 +78,31 @@ def info(code):
 def uv(bounds, x, y):
     minx, miny, maxx, maxy = bounds
     return (x - minx) / (maxx - minx), (y - maxy) / (miny - maxy)
+
+
+def world(bounds, u, v):
+    """Inverse of uv: world X, Y (cm) of a spot on the full region map."""
+    minx, miny, maxx, maxy = bounds
+    return minx + u * (maxx - minx), maxy + v * (miny - maxy)
+
+
+_me = {"key": None, "value": None}
+
+
+def player():
+    """{code, x, y, save, time} of where you stood in the newest save (cm), cached per save file.
+    Region as in worlditems (save.region: the area music tag, else LevelRefs.dat)."""
+    save = ts.latest_save()
+    key = (str(save), save.stat().st_mtime)
+    if _me["key"] != key:
+        import time
+
+        d = ts.load(save)
+        x, y, _z = ts.position(ts.player(d))
+        _me["value"] = {"code": ts.region(d), "x": x, "y": y, "save": save.parent.name,
+                        "time": time.strftime("%H:%M", time.localtime(key[1]))}
+        _me["key"] = key
+    return _me["value"]
 
 
 def _morton(a):
@@ -259,8 +286,36 @@ def annotate(state):
             if 0 <= mx <= r["w"] and 0 <= my <= r["h"]:
                 items.append({"mx": mx, "my": my, **{k: it[k] for k in ("cat", "where", "spot", "dz", "dist", "dir")}})
     state["world"] = {"code": w["code"] if r else None, "items": items, "error": w["error"], "pending": w["pending"]}
-    state["maps"] = {k: {x: r[x] for x in ("img", "w", "h")} for k, r in maps.items() if r}
+    # where you stood in the newest save, and your own notes (markers.py)
+    state["player"] = None
+    try:
+        me = player()
+        r = get(me["code"]) if me["code"] else None
+        if r:
+            mx, my = spot(r, me["x"], me["y"])
+            if 0 <= mx <= r["w"] and 0 <= my <= r["h"]:
+                state["player"] = {"code": me["code"], "mx": mx, "my": my, "save": me["save"], "time": me["time"]}
+    except (OSError, ValueError, KeyError) as ex:  # no save yet, or one mid-write
+        state["player_error"] = f"{type(ex).__name__}: {ex}"
+    import markers
+
+    state["markers"] = []
+    for m in markers.active():
+        r = get(m["code"])
+        if r:
+            mx, my = spot(r, m["x"], m["y"])
+            state["markers"].append({"mx": mx, "my": my, **{k: m[k] for k in ("id", "code", "kind", "text", "time")}})
+    # x0, y0, size: where the cropped map sits on the full one, for turning a click into a world spot
+    state["maps"] = {k: {x: r[x] for x in ("img", "w", "h", "x0", "y0", "size")} for k, r in maps.items() if r}
     return state
+
+
+def click_to_world(code, u, v):
+    """World X, Y (cm) of a click on the full region map (u, v from 0 to 1), or None."""
+    inf = info(code)
+    if inf is None or not (0 <= u <= 1 and 0 <= v <= 1):
+        return None
+    return world(inf["bounds"], u, v)
 
 
 if __name__ == "__main__":

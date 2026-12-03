@@ -134,15 +134,61 @@ body.no-inv #invControls, body.no-inv #detail { display: none; }
 #zoom > img { max-width: 98%; max-height: 98%; }
 h2.toggle { cursor: pointer; user-select: none; }
 h2.toggle:hover { color: #fff; }
-.mapbox { position: relative; margin: 6px auto 4px; cursor: zoom-in; }
-#zoom .mapbox { cursor: zoom-out; }
+/* Map view: click the map to add a note */
+.mapbox { position: relative; margin: 6px auto 4px; cursor: crosshair; user-select: none; }
 .mapbox img { width: 100%; display: block; border: 1px solid var(--line); border-radius: 2px; }
 .pin {
   position: absolute; width: 22px; height: 22px; margin: -11px 0 0 -11px; border-radius: 50%;
   background: #ff5a46; border: 2px solid #fff; color: #fff; font: 14px/18px "TwCenCond"; text-align: center;
   box-shadow: 0 0 6px #000; pointer-events: none;
 }
-.pin.hl { background: #ffd34a; color: #000; transform: scale(1.5); z-index: 2; }
+.mapbox .pin { pointer-events: auto; cursor: pointer; z-index: 2; }
+.pin.hl { background: #ffd34a; color: #000; transform: scale(1.5); z-index: 3; }
+/* your notes: a map pin with the kind's sign; the tip is the spot */
+.mk { position: absolute; width: 26px; height: 26px; margin: -32px 0 0 -13px; z-index: 4; cursor: pointer; }
+.mk b { position: absolute; inset: 0; border-radius: 50% 50% 50% 0; transform: rotate(-45deg); border: 2px solid #fff; box-shadow: 0 0 5px #000; }
+.mk span { position: absolute; inset: 0; text-align: center; font: bold 15px/26px "Segoe UI Symbol", sans-serif; color: #fff; }
+.mk.danger b { background: #d3203a; }
+.mk.later b { background: #8a58ee; }
+.mk.note b { background: #f2f5f9; }
+.mk.note span { color: #0d1828; }
+.mk.ghost { opacity: .75; pointer-events: none; }
+/* where you stood in the newest save */
+.me {
+  position: absolute; width: 18px; height: 18px; margin: -9px 0 0 -9px; border-radius: 50%; z-index: 3;
+  background: #fff; border: 4px solid #1a7cff; box-shadow: 0 0 0 2px #fff, 0 0 10px #000;
+}
+.me::before { content: ""; position: absolute; inset: -10px; border-radius: 50%; border: 2px solid #5aa2ff; animation: ping 2.4s ease-out infinite; }
+@keyframes ping { 0% { transform: scale(.4); opacity: 1; } 100% { transform: scale(1.4); opacity: 0; } }
+.mapbox .pin:hover::after, .mk:hover::after, .me:hover::after {
+  content: attr(data-tip); position: absolute; left: 50%; bottom: calc(100% + 6px); transform: translateX(-50%);
+  white-space: nowrap; background: rgba(7, 12, 22, .95); color: #e6eef7; border: 1px solid var(--line);
+  border-radius: 3px; padding: 3px 8px; font: 15px "TwCenCond"; letter-spacing: .3px; pointer-events: none; z-index: 6;
+}
+.mk:hover, .me:hover, .mapbox .pin:hover { z-index: 6; }
+.legend .sw { position: relative; display: inline-block; margin: 0 5px -4px 10px; pointer-events: none; }
+.legend .sw.pin { width: 18px; height: 18px; margin-left: 10px; font-size: 12px; line-height: 14px; }
+.legend .sw.mk { width: 18px; height: 18px; margin: 0 2px -3px 4px; }
+.legend .sw.mk span { font-size: 11px; line-height: 18px; }
+.legend .sw.me { width: 14px; height: 14px; margin: 0 6px -2px 10px; border-width: 3px; }
+.legend .sw.me::before { display: none; }
+#mkpop {
+  position: fixed; z-index: 20; width: 320px; padding: 10px; display: none;
+  background: rgba(7, 12, 22, .97); border: 1px solid var(--line); border-radius: 4px; box-shadow: 0 4px 18px #000;
+}
+#mkpop .kinds { display: flex; gap: 6px; }
+#mkpop .btns { display: flex; gap: 6px; margin-top: 8px; }
+#mkpop button {
+  font: 15px "TwCenCond"; text-transform: uppercase; letter-spacing: 1px; color: var(--text); cursor: pointer;
+  background: rgba(20, 40, 66, .7); border: 1px solid var(--line); border-radius: 3px; padding: 4px 12px;
+}
+#mkpop button.save { border-color: var(--gold); color: var(--gold); }
+#mkpop button.sure { color: #ff9b8a; border-color: #c0503f; }
+#mkpop .err { color: #ff9b8a; font-size: 14px; margin-top: 6px; }
+a.go { color: #9cc3ef; cursor: pointer; text-decoration: underline; }
+a.go:hover { color: #fff; }
+.lk.flash { animation: flash 3s ease-out; }
+@keyframes flash { 0%, 40% { background: rgba(230, 195, 106, .22); } 100% { background: transparent; } }
 /* quest items and collectibles still in the world (worlditems.py) */
 .wi { position: absolute; width: 16px; height: 16px; margin: -8px 0 0 -8px; z-index: 1; }
 .wi i {
@@ -162,7 +208,7 @@ h2.toggle:hover { color: #fff; }
 .legend .wi { position: relative; display: inline-block; margin: 0 5px -3px 10px; }
 .lk .mini {
   flex: 0 0 auto; width: 160px; height: 120px; position: relative; border: 1px solid var(--line); border-radius: 2px;
-  background-color: #070c16; background-repeat: no-repeat; cursor: zoom-in;
+  background-color: #070c16; background-repeat: no-repeat; cursor: pointer;
 }
 .lk .mini .pin { left: 50%; top: 50%; }
 .lk .num {
@@ -177,7 +223,7 @@ h2.toggle:hover { color: #fff; }
 <body>
 <header>
   <div class="top">
-    <nav class="views"><a data-view="inventory">INVENTORY</a><a data-view="locked">LOCKED<span id="lockedCount"></span></a><a data-view="reader">READ ALOUD</a></nav>
+    <nav class="views"><a data-view="map">MAP</a><a data-view="locked">LOCKED<span id="lockedCount"></span></a><a data-view="inventory">INVENTORY</a><a data-view="reader">READ</a></nav>
     <div class="bits" title="Bits"><img id="bitsIcon" alt=""><span id="bits">-</span></div>
   </div>
   <div class="status"><div class="dot" id="dot"></div><span id="saved">connecting...</span></div>
@@ -189,6 +235,7 @@ h2.toggle:hover { color: #fff; }
 <main id="main"></main>
 <div class="detail" id="detail"><div class="hint">Click an item for details.</div></div>
 <div id="zoom"></div>
+<div id="mkpop"></div>
 <script>
 const $ = (id) => document.getElementById(id);
 const hiddenTabs = new Set(JSON.parse(localStorage.getItem("tow2inv.hidden") || "[]"));
@@ -291,9 +338,9 @@ function showSaved() {
   $("saved").textContent = `Last save ${ago(mtime)} (${state.saved.slice(11)})${reading}`;
 }
 
-// --- views: Inventory / Locked ---------------------------------------------------------------
-const VIEWS = ["inventory", "locked", "reader"];
-let view = VIEWS.includes(localStorage.getItem("tow2inv.view")) ? localStorage.getItem("tow2inv.view") : "inventory";
+// --- views: Map / Locked / Inventory / Read --------------------------------------------------
+const VIEWS = ["map", "locked", "inventory", "reader"];
+let view = VIEWS.includes(localStorage.getItem("tow2inv.view")) ? localStorage.getItem("tow2inv.view") : "map";
 let locked = null, lockedJson = "";
 const skillOf = (r) => r.startsWith("Trait:") ? "Traits" : r.replace(/\s+\d+$/, "");
 const levelOf = (r) => { const m = r.match(/(\d+)$/); return m ? +m[1] : 0; };
@@ -304,32 +351,195 @@ const okCls = (e) => (e.open && e.open.length ? " ok" : "");
 function show() {
   document.body.classList.toggle("no-inv", view !== "inventory");
   document.querySelectorAll("nav.views a").forEach((a) => a.classList.toggle("on", a.dataset.view === view));
-  if (view === "locked") renderLocked();
+  if (view === "map") renderMap();
+  else if (view === "locked") renderLocked();
   else if (view === "reader") { renderReader(); pollReader(false); }
   else if (state) render();
   else $("main").innerHTML = "";
 }
-document.querySelectorAll("nav.views a").forEach((a) => a.onclick = () => {
-  view = a.dataset.view;
+function go(v) {
+  closePop(false);
+  view = v;
   localStorage.setItem("tow2inv.view", view);
   show();
-});
+}
+document.querySelectorAll("nav.views a").forEach((a) => a.onclick = () => { mapHl = null; go(a.dataset.view); });
 
 const MINI = 0.7;  // mini map scale: 1 px of the region map is about 1 m
-let num = new Map();
-const openMaps = new Set();  // region maps expanded on top of Locked; collapsed by default (Vatra)
+let num = new Map();  // Locked entry -> its number (oldest first), the same on the map and in Locked
+const numberEntries = () => {
+  num = new Map([...locked.entries].sort((a, b) => a.time.localeCompare(b.time)).map((e, i) => [e.shot, i + 1]));
+};
 
-// Region map with every entry's spot; hl = the entry to highlight, vh = height cap in vh.
-function mapHtml(code, hl, vh, cap) {
+// Region map with Locked spots, quest items and collectibles, your notes and where you are; hl = the
+// Locked entry to highlight (came here from Locked).
+const pct = (v, total) => (v / total * 100).toFixed(2) + "%";
+const MK = { danger: { label: "Danger", glyph: "!" }, later: { label: "Come back", glyph: "&#8617;" },
+  note: { label: "Note", glyph: "&#9998;" } };
+const pinTip = (e) => `Locked ${num.get(e.shot)}: ${e.reqs.join(" or ")} · click to open in Locked`;
+const mkTip = (k) => `${k.text || MK[k.kind].label} · click to edit`;
+function mapHtml(code, hl) {
   const m = locked.maps && locked.maps[code];
   if (!m) return "";
+  const at = (o) => `left:${pct(o.mx, m.w)};top:${pct(o.my, m.h)}`;
   const pins = locked.entries.filter((e) => e.map === code && e.mx != null).map((e) =>
-    `<div class="pin${okCls(e)} ${e.shot === hl ? "hl" : ""}" style="left:${(e.mx / m.w * 100).toFixed(2)}%;top:${(e.my / m.h * 100).toFixed(2)}%">${num.get(e.shot)}</div>`).join("");
+    `<div class="pin${okCls(e)}${e.shot === hl ? " hl" : ""}" data-shot="${esc(e.shot)}" data-tip="${esc(pinTip(e))}" ` +
+    `style="${at(e)}">${num.get(e.shot)}</div>`).join("");
   const items = worldItems(code).map((it) =>
-    `<div class="wi ${it.cat} ${it.where}" data-tip="${esc(wiTip(it))}" ` +
-    `style="left:${(it.mx / m.w * 100).toFixed(2)}%;top:${(it.my / m.h * 100).toFixed(2)}%"><i></i></div>`).join("");
-  return `<div class="mapbox" data-map="${esc(code)}" style="width:min(${cap}, ${(vh * m.w / m.h).toFixed(1)}vh)">` +
-    `<img src="${esc(m.img)}" alt="">${items}${pins}</div>`;
+    `<div class="wi ${it.cat} ${it.where}" data-tip="${esc(wiTip(it))}" style="${at(it)}"><i></i></div>`).join("");
+  const notes = (locked.markers || []).filter((k) => k.code === code && MK[k.kind]).map((k) =>
+    `<div class="mk ${k.kind}" data-id="${esc(k.id)}" data-tip="${esc(mkTip(k))}" style="${at(k)}"><b></b><span>${MK[k.kind].glyph}</span></div>`).join("");
+  const p = locked.player;
+  const me = p && p.code === code ? `<div class="me" data-tip="You, at your last save (${esc(p.time)}) · click to add a note here" style="${at(p)}"></div>` : "";
+  return `<div class="mapbox" data-map="${esc(code)}" style="width:min(100%, ${(78 * m.w / m.h).toFixed(1)}vh)">` +
+    `<img src="${esc(m.img)}" alt="" draggable="false">${items}${pins}${notes}${me}</div>`;
+}
+
+function mapLegend(code) {
+  const p = locked.player && locked.player.code === code ? locked.player : null;
+  return worldLegend(code) + `<p class="legend">` +
+    (p ? `<span class="sw me"></span>you (last save ${esc(p.time)})` : "") +
+    `<span class="sw pin">1</span>Locked (<span class="ok">green</span>: open now), click to open it in Locked` +
+    `<br>Your notes: click the map to add one, click a note to edit or remove it` +
+    Object.entries(MK).map(([k, v]) => `<span class="sw mk ${k}"><b></b><span>${v.glyph}</span></span>${v.label}`).join("") + `</p>`;
+}
+
+// --- Map view ---------------------------------------------------------------------------------
+let mapHl = null, scrollHl = false;
+// other regions (the ship, places you've left) are collapsed until clicked; the one you're in is always open
+const openRegions = new Set(JSON.parse(localStorage.getItem("tow2inv.regions") || "[]"));
+let pop = null;  // the open note popup: {code, u, v, mx, my, kind, text} for a new note, or {id, ...} for one of yours
+
+function hereCode() {
+  return (locked.player && locked.player.code) || (locked.world && locked.world.code) || null;
+}
+
+function renderMap() {
+  if (pop) return;  // don't rebuild the map under the open note popup; closing it renders again
+  if (!locked) { $("main").innerHTML = `<p class="hint">Loading...</p>`; return; }
+  const here = hereCode();
+  const hlMap = mapHl && (locked.entries.find((e) => e.shot === mapHl) || {}).map;
+  let html = locked.map_error ? `<p class="hint">Map not available: ${esc(locked.map_error)}</p>` : "";
+  const codes = Object.keys(locked.maps || {}).sort((a, b) => (b === here) - (a === here) || a.localeCompare(b));
+  if (!codes.length) html += `<p class="hint">No map yet: it comes from your newest save.</p>`;
+  for (const code of codes) {
+    const fixed = code === here;
+    const open = fixed || openRegions.has(code) || code === hlMap;
+    html += `<section><h2${fixed ? "" : ` class="toggle" data-map="${esc(code)}"`}>${fixed ? "" : open ? "&#9662; " : "&#9656; "}${esc(code)} ` +
+      `<small>${fixed ? "where you are, " : ""}only the parts you've explored${open ? "" : ", click to show"}</small></h2><div class="divider"></div>` +
+      (open ? mapLegend(code) + mapHtml(code, mapHl) : "") + `</section>`;
+  }
+  $("main").innerHTML = html;
+  $("main").querySelectorAll("h2.toggle").forEach((h) => h.onclick = () => {
+    openRegions.has(h.dataset.map) ? openRegions.delete(h.dataset.map) : openRegions.add(h.dataset.map);
+    localStorage.setItem("tow2inv.regions", JSON.stringify([...openRegions]));
+    renderMap();
+  });
+  $("main").querySelectorAll(".mapbox").forEach((box) => box.onclick = (ev) => mapClick(box, ev));
+  if (scrollHl) {
+    scrollHl = false;
+    const pin = $("main").querySelector(".pin.hl");
+    if (pin) pin.scrollIntoView({ block: "center" });
+  }
+}
+
+function mapClick(box, ev) {
+  const code = box.dataset.map, m = locked.maps[code];
+  const pin = ev.target.closest(".pin"), mk = ev.target.closest(".mk");
+  if (pin) { goLocked(pin.dataset.shot); return; }
+  if (mk) {
+    const k = locked.markers.find((x) => x.id === mk.dataset.id);
+    if (k) openPop({ id: k.id, code, kind: k.kind, text: k.text }, ev);
+    return;
+  }
+  // a click on the map (or on yourself, or an item) adds a note there; the spot goes to the server
+  // as a point on the full region map, so it stays put when the explored part grows
+  let mx, my;
+  if (ev.target.closest(".me")) ({ mx, my } = locked.player);
+  else {
+    const r = box.getBoundingClientRect();
+    mx = (ev.clientX - r.left) / r.width * m.w;
+    my = (ev.clientY - r.top) / r.height * m.h;
+  }
+  openPop({ code, u: (mx + m.x0) / m.size, v: (my + m.y0) / m.size, mx, my,
+    kind: localStorage.getItem("tow2inv.mkKind") || "danger", text: "" }, ev);
+}
+
+function openPop(p, ev) {
+  closePop(false);
+  pop = p;
+  if (!p.id) {  // where the new note will go
+    const box = $("main").querySelector(`.mapbox[data-map="${CSS.escape(p.code)}"]`), m = locked.maps[p.code];
+    box.insertAdjacentHTML("beforeend", `<div class="mk ghost ${p.kind}" style="left:${pct(p.mx, m.w)};top:${pct(p.my, m.h)}"><b></b><span>${MK[p.kind].glyph}</span></div>`);
+  }
+  const el = $("mkpop");
+  el.innerHTML = `<div class="kinds">` + Object.entries(MK).map(([k, v]) =>
+      `<div class="chip ${k === p.kind ? "" : "off"}" data-kind="${k}">${v.glyph} ${v.label}</div>`).join("") + `</div>` +
+    `<input class="search" id="mktext" maxlength="200" placeholder="What's here? (optional)" autocomplete="off" value="${esc(p.text)}">` +
+    `<div class="btns"><button class="save">${p.id ? "Save" : "Add note"}</button>` +
+    (p.id ? `<button class="rm">Remove</button>` : "") + `<button class="cancel">Cancel</button></div><div class="err"></div>`;
+  el.style.display = "block";
+  const w = el.offsetWidth, h = el.offsetHeight;
+  el.style.left = Math.max(6, Math.min(ev.clientX + 14, innerWidth - w - 6)) + "px";
+  el.style.top = (ev.clientY + 14 + h < innerHeight ? ev.clientY + 14 : Math.max(6, ev.clientY - h - 14)) + "px";
+  el.querySelectorAll(".chip").forEach((c) => c.onclick = () => {
+    pop.kind = c.dataset.kind;
+    el.querySelectorAll(".chip").forEach((x) => x.classList.toggle("off", x !== c));
+    const g = $("main").querySelector(".mk.ghost");
+    if (g) { g.className = `mk ghost ${pop.kind}`; g.querySelector("span").innerHTML = MK[pop.kind].glyph; }
+    $("mktext").focus();
+  });
+  el.querySelector(".save").onclick = savePop;
+  el.querySelector(".cancel").onclick = () => closePop();
+  const rm = el.querySelector(".rm");
+  if (rm) rm.onclick = async () => {
+    if (!rm.classList.contains("sure")) {
+      rm.classList.add("sure"); rm.textContent = "Sure?";
+      setTimeout(() => { rm.classList.remove("sure"); rm.textContent = "Remove"; }, 3000);
+      return;
+    }
+    await sendPop("markers/remove", { id: pop.id });
+  };
+  $("mktext").onkeydown = (e) => { if (e.key === "Enter") savePop(); };
+  $("mktext").focus();
+}
+
+async function sendPop(path, body) {
+  try {
+    const r = await fetch(path, { method: "POST", headers: { "X-TOW2": "1", "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    if (!r.ok) throw new Error("the app answered " + r.status);
+  } catch (e) {
+    $("mkpop").querySelector(".err").textContent = "Not saved: " + e.message;
+    return;
+  }
+  closePop();
+  pollLocked(false);
+}
+
+function savePop() {
+  const text = $("mktext").value.trim();
+  localStorage.setItem("tow2inv.mkKind", pop.kind);
+  if (pop.id) sendPop("markers/edit", { id: pop.id, kind: pop.kind, text });
+  else sendPop("markers/add", { code: pop.code, u: pop.u, v: pop.v, kind: pop.kind, text });
+}
+
+function closePop(rerender = true) {
+  if (!pop) return;
+  pop = null;
+  $("mkpop").style.display = "none";
+  if (rerender && view === "map") renderMap();
+  else { const g = $("main").querySelector(".mk.ghost"); if (g) g.remove(); }
+}
+
+// Locked <-> Map
+function goMap(shot) {
+  mapHl = shot; scrollHl = true;
+  go("map");
+}
+function goLocked(shot) {
+  go("locked");
+  const el = $("main").querySelector(`.lk[data-shot="${CSS.escape(shot)}"]`);
+  if (el) { el.scrollIntoView({ block: "center" }); el.classList.add("flash"); }
 }
 
 // Quest items and collectibles still in the world on the parts you've explored (no names: they
@@ -356,22 +566,10 @@ function worldLegend(code) {
     ` &middot; dashed: in a container &middot; hover for where, distance, direction and height (from your last save)</p>`;
 }
 
-function openMap(code, shot) {
-  $("zoom").innerHTML = mapHtml(code, shot, 96, "96%");
-  $("zoom").style.display = "flex";
-}
-
 function renderLocked() {
   if (!locked) { $("main").innerHTML = `<p class="hint">Loading...</p>`; return; }
-  num = new Map([...locked.entries].sort((a, b) => a.time.localeCompare(b.time)).map((e, i) => [e.shot, i + 1]));
   let html = locked.error ? `<p class="error">${esc(locked.error)}</p>` : "";
   if (locked.map_error) html += `<p class="hint">Map not available: ${esc(locked.map_error)}</p>`;
-  for (const code of Object.keys(locked.maps || {})) {
-    const open = openMaps.has(code);
-    html += `<section><h2 class="toggle" data-map="${esc(code)}">${open ? "&#9662;" : "&#9656;"} Map ` +
-      `<small>${esc(code)}, only the parts you've explored${open ? "" : ", click to show"}</small></h2><div class="divider"></div>` +
-      worldLegend(code) + (open ? mapHtml(code, null, 45, "100%") : "") + `</section>`;
-  }
   if (!locked.entries.length) {
     html += `<p class="hint">Nothing here yet. In the game, press F12 (Steam screenshot) at a lock or a check you can't pass yet: ` +
       `every requirement shown in red lands here. A quicksave (F5) right after it pins the exact spot.</p>`;
@@ -400,10 +598,11 @@ function renderLocked() {
       const mini = m ? `<div class="mini" data-map="${esc(e.map)}" data-shot="${esc(e.shot)}" style="background-image:url('${esc(m.img)}');` +
         `background-size:${Math.round(m.w * MINI)}px ${Math.round(m.h * MINI)}px;` +
         `background-position:${Math.round(80 - e.mx * MINI)}px ${Math.round(60 - e.my * MINI)}px"><div class="pin${okCls(e)}">${num.get(e.shot)}</div></div>` : "";
-      html += `<div class="lk"><img class="shot" src="shot/${shot}?thumb=1" data-full="shot/${shot}" alt="">${mini}` +
+      html += `<div class="lk" data-shot="${esc(e.shot)}"><img class="shot" src="shot/${shot}?thumb=1" data-full="shot/${shot}" alt="">${mini}` +
         `<div class="info"><div class="req${passes(e, r) ? " ok" : ""}"><span class="num${okCls(e)}">${num.get(e.shot)}</span>${esc(r)}</div>` +
         (others.length ? `<div class="alt">or ${others.map((x) => passes(e, x) ? `<span class="ok">${esc(x)}</span>` : esc(x)).join(" or ")}</div>` : "") +
-        `<div class="where">${esc(where)} &middot; ${esc(e.time.slice(0, 16))}</div></div>` +
+        `<div class="where">${esc(where)} &middot; ${esc(e.time.slice(0, 16))}` +
+        (m ? ` &middot; <a class="go" data-shot="${esc(e.shot)}">show on map</a>` : "") + `</div></div>` +
         `<div class="acts"><button class="latest" data-shot="${esc(e.shot)}" title="Quicksave (F5) at that spot first">Use latest save</button>` +
         `<button class="rm" data-shot="${esc(e.shot)}">Remove</button></div></div>`;
     }
@@ -414,12 +613,7 @@ function renderLocked() {
     $("zoom").innerHTML = `<img src="${esc(img.dataset.full)}" alt="">`;
     $("zoom").style.display = "flex";
   });
-  $("main").querySelectorAll(".mini").forEach((d) => d.onclick = () => openMap(d.dataset.map, d.dataset.shot));
-  $("main").querySelectorAll(".mapbox").forEach((d) => d.onclick = () => openMap(d.dataset.map, null));
-  $("main").querySelectorAll("h2.toggle").forEach((h) => h.onclick = () => {
-    openMaps.has(h.dataset.map) ? openMaps.delete(h.dataset.map) : openMaps.add(h.dataset.map);
-    renderLocked();
-  });
+  $("main").querySelectorAll(".mini, a.go").forEach((d) => d.onclick = () => goMap(d.dataset.shot));
   $("main").querySelectorAll(".lk button.latest").forEach((b) => b.onclick = async () => {
     b.textContent = "Reading...";
     await fetch("locked/latest-save", { method: "POST", headers: { "X-TOW2": "1" }, body: b.dataset.shot });
@@ -436,7 +630,11 @@ function renderLocked() {
   });
 }
 $("zoom").onclick = () => ($("zoom").style.display = "none");
-document.addEventListener("keydown", (ev) => { if (ev.key === "Escape") $("zoom").style.display = "none"; });
+document.addEventListener("keydown", (ev) => {
+  if (ev.key !== "Escape") return;
+  if (pop) closePop();
+  else $("zoom").style.display = "none";
+});
 
 async function pollLocked(again = true) {
   try {
@@ -444,8 +642,10 @@ async function pollLocked(again = true) {
     const text = await r.text();
     if (text !== lockedJson) {
       lockedJson = text; locked = JSON.parse(text);
+      numberEntries();
       $("lockedCount").textContent = locked.entries.length || "";
       if (view === "locked") renderLocked();
+      else if (view === "map") renderMap();
       showSaved();
     }
   } catch (e) { /* the inventory poll shows the connection state */ }
