@@ -73,7 +73,13 @@ from pathlib import Path
 SAVES = Path.home() / "Saved Games" / "TheOuterWorlds2"
 
 
+PINNED = next((Path(a.split("=", 1)[1]) for a in sys.argv if a.startswith("--save=")), None)
+
+
 def latest_save():
+    """The newest SaveGame.dat, or the one given with --save=PATH (tests on a backed-up save)."""
+    if PINNED:
+        return PINNED
     return max(SAVES.glob("*/SaveGame.dat"), key=os.path.getmtime)
 
 

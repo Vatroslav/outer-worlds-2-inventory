@@ -2,7 +2,8 @@
 
 Windows companion app: local server + pywebview window showing the inventory from the newest save,
 styled with tiles, icons and fonts extracted from the game install. Views, in this order since
-2026-12-03 (Vatra's pick): Map (region map, your position, your own notes, Locked spots, map items),
+2026-12-03 (Vatra's pick): Map (region map, the Local map of a cave, town or building above it since
+2026-12-04, your position, your own notes, Locked spots, map items),
 Locked, Inventory, Read (was "Read aloud"; the view id stays `reader`), Level up (added 2026-12-04,
 Vatra's "Level up savjeti"; the advice in `PLAN`/`LATER`/`PERKS` in `index.html` follows the gaming notes,
 update both together). Python, no build step. Named QUACK on 2026-12-02 (Vatra's pick); before that
@@ -40,7 +41,9 @@ MSIX, and new files it writes under AppData land in its private copy.
   read.
 - Vatra's own notes on the map: `markers.py`, data in `cache/markers.json` (git-ignored on
   purpose: the repo is public). Test servers use `--markers=cache/markers-test.json` so they never
-  touch his notes (launch config `tow2-quack-test-markers` in the gaming repo).
+  touch his notes (launch config `tow2-quack-test-markers` in the gaming repo). `--save=PATH` pins
+  the "newest save" to a backed-up one (config `tow2-quack-test-save`), for checks on a spot Vatra
+  has since left.
 - Quest items and collectibles on the region map (level cells, data layers, actor GUIDs, picked-up
   state in the save): `worlditems.py` docstring; cache in `cache/worlditems/`. Item names and
   places never go to the page or to chat: the page gets only spot, category and ground/container. Never send simulated keys or clicks to the game (a test elsewhere that simulated F8

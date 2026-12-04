@@ -14,8 +14,9 @@ How it works:
   POST /locked/remove, POST /locked/latest-save); worldmap.py adds the region map, shown only where
   the fog of war is lifted, with each entry's spot on it.
 - Map view: the same region map from /locked, plus where you stood in the newest save and your own
-  markers (markers.py; POST /markers/add {code, u, v, kind, text}, /markers/edit {id, kind, text},
-  /markers/remove {id}).
+  markers (markers.py; POST /markers/add {code, u, v, kind, text, floor}, /markers/edit {id, kind,
+  text}, /markers/remove {id}). In a cave, town or building the Local map comes first (/locked
+  "local"); a note added on it sends its floor, so u, v are on that floor's map.
 - Read aloud view: play and pause for the separate read-aloud reader (/reader/state,
   POST /reader/play, POST /reader/pause, POST /reader/volume; see reader_call). The app can start
   the reader too (reader-start.txt, see start_reader).
@@ -26,7 +27,8 @@ properties in the blueprints, not text.
 
 Usage:
   python app.py            # extract assets and print a summary
-  python app.py --serve    # server only, http://127.0.0.1:8771/ (--port=N for another port)
+  python app.py --serve    # server only, http://127.0.0.1:8771/ (--port=N for another port;
+                           # --save=PATH reads that SaveGame.dat as the newest, for tests)
   pythonw app.py --open    # window right away, also without the game (server lives with it)
   pythonw app.py --watch   # wait for the game; open the window when it starts (start.bat)
 """
@@ -523,7 +525,8 @@ class Handler(SimpleHTTPRequestHandler):
             try:
                 b = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
                 if self.path == "/markers/add":
-                    xy = worldmap.click_to_world(str(b["code"]), float(b["u"]), float(b["v"]))
+                    xy = worldmap.click_to_world(str(b["code"]), float(b["u"]), float(b["v"]),
+                                                 str(b["floor"]) if b.get("floor") else None)
                     ok = xy is not None and bool(markers.add(b["code"], *xy, b["kind"], b.get("text")))
                 elif self.path == "/markers/edit":
                     ok = markers.edit(str(b["id"]), b["kind"], b.get("text"))

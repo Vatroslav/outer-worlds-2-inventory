@@ -382,33 +382,53 @@ const numberEntries = () => {
   num = new Map([...locked.entries].sort((a, b) => a.time.localeCompare(b.time)).map((e, i) => [e.shot, i + 1]));
 };
 
-// Region map with Locked spots, quest items and collectibles, your notes and where you are; hl = the
+// Region or Local map with Locked spots, quest items and collectibles, your notes and where you are; hl = the
 // Locked entry to highlight (came here from Locked).
 const pct = (v, total) => (v / total * 100).toFixed(2) + "%";
 const MK = { danger: { label: "Danger", glyph: "!" }, later: { label: "Come back", glyph: "&#8617;" },
   note: { label: "Note", glyph: "&#9998;" } };
 const pinTip = (e) => `Locked ${num.get(e.shot)}: ${e.reqs.join(" or ")} · click to open in Locked`;
 const mkTip = (k) => `${k.text || MK[k.kind].label} · click to edit`;
-function mapHtml(code, hl) {
-  const m = locked.maps && locked.maps[code];
-  if (!m) return "";
+// A map box is a region map (key = region code) or the Local map of the cave, town or building you
+// stood in at your newest save (key LOCAL); each comes with its own spots (mx, my on that map).
+const LOCAL = "@local";
+function mapData(key) {
+  if (key === LOCAL) {
+    const L = locked.local;
+    if (!L) return null;
+    const byShot = new Map(locked.entries.map((e) => [e.shot, e]));
+    return { m: L, code: L.code, floor: L.floor, items: L.items, notes: L.markers,
+      pins: L.pins.filter((p) => byShot.has(p.shot)).map((p) => ({ ...byShot.get(p.shot), mx: p.mx, my: p.my })),
+      me: L.player && locked.player ? { ...L.player, time: locked.player.time } : null };
+  }
+  const m = locked.maps && locked.maps[key];
+  if (!m) return null;
+  const p = locked.player;
+  return { m, code: key, floor: null, items: worldItems(key), notes: (locked.markers || []).filter((k) => k.code === key),
+    pins: locked.entries.filter((e) => e.map === key && e.mx != null), me: p && p.code === key ? p : null };
+}
+
+function mapHtml(key, hl) {
+  const D = mapData(key);
+  if (!D) return "";
+  const m = D.m;
   const at = (o) => `left:${pct(o.mx, m.w)};top:${pct(o.my, m.h)}`;
-  const pins = locked.entries.filter((e) => e.map === code && e.mx != null).map((e) =>
+  const pins = D.pins.map((e) =>
     `<div class="pin${okCls(e)}${e.shot === hl ? " hl" : ""}" data-shot="${esc(e.shot)}" data-tip="${esc(pinTip(e))}" ` +
     `style="${at(e)}">${num.get(e.shot)}</div>`).join("");
-  const items = worldItems(code).map((it) =>
+  const items = D.items.map((it) =>
     `<div class="wi ${it.cat} ${it.where}" data-tip="${esc(wiTip(it))}" style="${at(it)}"><i></i></div>`).join("");
-  const notes = (locked.markers || []).filter((k) => k.code === code && MK[k.kind]).map((k) =>
+  const notes = D.notes.filter((k) => MK[k.kind]).map((k) =>
     `<div class="mk ${k.kind}" data-id="${esc(k.id)}" data-tip="${esc(mkTip(k))}" style="${at(k)}"><b></b><span>${MK[k.kind].glyph}</span></div>`).join("");
-  const p = locked.player;
-  const me = p && p.code === code ? `<div class="me" data-tip="You, at your last save (${esc(p.time)}) · click to add a note here" style="${at(p)}"></div>` : "";
-  return `<div class="mapbox" data-map="${esc(code)}" style="width:min(100%, ${(78 * m.w / m.h).toFixed(1)}vh)">` +
+  const p = D.me;
+  const me = p ? `<div class="me" data-tip="You, at your last save (${esc(p.time)}) · click to add a note here" style="${at(p)}"></div>` : "";
+  return `<div class="mapbox" data-map="${esc(key)}" style="width:min(100%, ${(78 * m.w / m.h).toFixed(1)}vh)">` +
     `<img src="${esc(m.img)}" alt="" draggable="false">${items}${pins}${notes}${me}</div>`;
 }
 
-function mapLegend(code) {
-  const p = locked.player && locked.player.code === code ? locked.player : null;
-  return worldLegend(code) + `<p class="legend">` +
+function mapLegend(key) {
+  const p = (mapData(key) || {}).me;
+  return worldLegend(key) + `<p class="legend">` +
     (p ? `<span class="sw me"></span>you (last save ${esc(p.time)})` : "") +
     `<span class="sw pin">1</span>Locked (<span class="ok">green</span>: open now), click to open it in Locked` +
     `<br>Your notes: click the map to add one, click a note to edit or remove it` +
@@ -419,7 +439,9 @@ function mapLegend(code) {
 let mapHl = null, scrollHl = false;
 // other regions (the ship, places you've left) are collapsed until clicked; the one you're in is always open
 const openRegions = new Set(JSON.parse(localStorage.getItem("tow2inv.regions") || "[]"));
-let pop = null;  // the open note popup: {code, u, v, mx, my, kind, text} for a new note, or {id, ...} for one of yours
+// the open note popup: {key, code, floor, u, v, mx, my, kind, text} for a new note (key: the map box,
+// floor: set on the Local map), or {id, key, code, kind, text} for one of yours
+let pop = null;
 
 function hereCode() {
   return (locked.player && locked.player.code) || (locked.world && locked.world.code) || null;
@@ -433,8 +455,14 @@ function renderMap() {
   let html = locked.map_error ? `<p class="hint">Map not available: ${esc(locked.map_error)}</p>` : "";
   const codes = Object.keys(locked.maps || {}).sort((a, b) => (b === here) - (a === here) || a.localeCompare(b));
   if (!codes.length) html += `<p class="hint">No map yet: it comes from your newest save.</p>`;
+  // in a cave, town or building: its Local map first, as in the game; then the region map, collapsed
+  const local = locked.local && locked.local.code === here ? locked.local : null;
+  if (local) {
+    html += `<section><h2>Local <small>where you are, only the parts you've explored</small></h2><div class="divider"></div>` +
+      mapLegend(LOCAL) + mapHtml(LOCAL, mapHl) + `</section>`;
+  }
   for (const code of codes) {
-    const fixed = code === here;
+    const fixed = code === here && !local;
     const open = fixed || openRegions.has(code) || code === hlMap;
     html += `<section><h2${fixed ? "" : ` class="toggle" data-map="${esc(code)}"`}>${fixed ? "" : open ? "&#9662; " : "&#9656; "}${esc(code)} ` +
       `<small>${fixed ? "where you are, " : ""}only the parts you've explored${open ? "" : ", click to show"}</small></h2><div class="divider"></div>` +
@@ -455,24 +483,26 @@ function renderMap() {
 }
 
 function mapClick(box, ev) {
-  const code = box.dataset.map, m = locked.maps[code];
+  const key = box.dataset.map, D = mapData(key);
+  if (!D) return;
+  const m = D.m, code = D.code;
   const pin = ev.target.closest(".pin"), mk = ev.target.closest(".mk");
   if (pin) { goLocked(pin.dataset.shot); return; }
   if (mk) {
-    const k = locked.markers.find((x) => x.id === mk.dataset.id);
-    if (k) openPop({ id: k.id, code, kind: k.kind, text: k.text }, ev);
+    const k = D.notes.find((x) => x.id === mk.dataset.id);
+    if (k) openPop({ id: k.id, key, code, kind: k.kind, text: k.text }, ev);
     return;
   }
   // a click on the map (or on yourself, or an item) adds a note there; the spot goes to the server
-  // as a point on the full region map, so it stays put when the explored part grows
+  // as a point on the full map of that floor, so it stays put when the explored part grows
   let mx, my;
-  if (ev.target.closest(".me")) ({ mx, my } = locked.player);
+  if (ev.target.closest(".me") && D.me) ({ mx, my } = D.me);
   else {
     const r = box.getBoundingClientRect();
     mx = (ev.clientX - r.left) / r.width * m.w;
     my = (ev.clientY - r.top) / r.height * m.h;
   }
-  openPop({ code, u: (mx + m.x0) / m.size, v: (my + m.y0) / m.size, mx, my,
+  openPop({ key, code, floor: D.floor, u: (mx + m.x0) / m.size, v: (my + m.y0) / m.size, mx, my,
     kind: localStorage.getItem("tow2inv.mkKind") || "danger", text: "" }, ev);
 }
 
@@ -480,7 +510,7 @@ function openPop(p, ev) {
   closePop(false);
   pop = p;
   if (!p.id) {  // where the new note will go
-    const box = $("main").querySelector(`.mapbox[data-map="${CSS.escape(p.code)}"]`), m = locked.maps[p.code];
+    const box = $("main").querySelector(`.mapbox[data-map="${CSS.escape(p.key)}"]`), m = mapData(p.key).m;
     box.insertAdjacentHTML("beforeend", `<div class="mk ghost ${p.kind}" style="left:${pct(p.mx, m.w)};top:${pct(p.my, m.h)}"><b></b><span>${MK[p.kind].glyph}</span></div>`);
   }
   const el = $("mkpop");
@@ -531,7 +561,7 @@ function savePop() {
   const text = $("mktext").value.trim();
   localStorage.setItem("tow2inv.mkKind", pop.kind);
   if (pop.id) sendPop("markers/edit", { id: pop.id, kind: pop.kind, text });
-  else sendPop("markers/add", { code: pop.code, u: pop.u, v: pop.v, kind: pop.kind, text });
+  else sendPop("markers/add", { code: pop.code, floor: pop.floor, u: pop.u, v: pop.v, kind: pop.kind, text });
 }
 
 function closePop(rerender = true) {
@@ -567,11 +597,11 @@ function worldItems(code) {
   const w = locked.world;
   return w && w.code === code ? w.items : [];
 }
-function worldLegend(code) {
-  const w = locked.world;
-  if (!w || w.code !== code) return "";
+function worldLegend(key) {
+  const w = locked.world, D = mapData(key);
+  if (!w || !D || w.code !== D.code) return "";
   if (w.error) return `<p class="legend">Items not available: ${esc(w.error)}</p>`;
-  const n = (cat) => w.items.filter((it) => it.cat === cat).length;
+  const n = (cat) => D.items.filter((it) => it.cat === cat).length;
   return `<p class="legend"><span class="wi quest"><i></i></span>${n("quest")} quest items` +
     `<span class="wi collectible"><i></i></span>${n("collectible")} collectibles` +
     ` &middot; dashed: in a container &middot; hover for where, distance, direction and height (from your last save)</p>`;

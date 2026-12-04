@@ -19,8 +19,9 @@ so it looks like the game.
   new or whose count changed glow briefly.
 - Category filters and search; the window remembers its position and size.
 - Views in this order: **Map**, **Locked**, **Inventory**, **Read**, **Level up**.
-- **Map** view: the region map with where you last saved, your own notes, the Locked spots and the
-  quest items and collectibles still lying around (see below).
+- **Map** view: the region map (and the Local map of a cave, town or building you're in) with where
+  you last saved, your own notes, the Locked spots and the quest items and collectibles still lying
+  around (see below).
 - **Locked** view: locks and checks you can't pass yet, picked up from your Steam screenshots (see
   below).
 - **Read** view: play and pause for a separate read-aloud program (see below).
@@ -59,6 +60,10 @@ game update.
 The game's own map image, shown only where the fog of war in your newest save is lifted, so it
 shows nothing you haven't explored. The region you're in is always open; other regions (the ship,
 places you've left) open with a click on their heading. Needs the mappings file (see below).
+
+- **Local**: when your newest save is in a cave, town or building that has its own map (the
+  game's Local tab), that map comes first, with its own explored part, and the region map waits
+  collapsed below it. Items and Locked spots inside it are on it too; notes show on both maps.
 
 - **You**: a blue dot where you stood in your newest save; it moves with every save.
 - **Your notes**: the game's map only takes one waypoint without text, so notes live here. Click
