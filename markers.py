@@ -6,6 +6,10 @@ map only takes one waypoint without text (2026-12-01), so these live here.
 - A marker keeps world coordinates (cm, the same X/Y as save positions and level data), not map
   pixels: the fog-cropped map grows as you explore, and the spot has to stay put.
 - Remove only flags a marker removed; nothing is deleted from the file.
+- Markers made before the map's bounds were put on the drawn part of the image (worldmap.to_px,
+  2026-12-04) got their X, Y from the whole-image mapping. They are recomputed once, with the app
+  stopped, to stay on the pixel they were clicked on (cache/scratch/remap_markers.py, not in git):
+  "remapped" holds when, "old_xy" the old values, and markers.json.before-remap the file as it was.
 """
 
 import json

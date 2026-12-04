@@ -10,8 +10,10 @@ the newest save.
   mappings). Areas -> Floors hold MapImage, MapMinBounds and MapMaxBounds (Vector2D, cm). The
   region's own floor is the one with the largest bounds; interiors are smaller floors in the same
   world coordinates. u = (X - Min.X) / (Max.X - Min.X), v = (Y - Max.Y) / (Min.Y - Max.Y): Min.Y
-  holds the bottom edge. Checked 2026-12-01 on 0201_PI: the 8 interior floors' bounds fall on
-  buildings in the image, and 8 player positions from saves fall on lifted fog.
+  holds the bottom edge. u, v run over the drawn part of the image (content_box), not over the
+  whole image (to_px, from_px; see Padding). Checked 2026-12-01 on 0201_PI with the whole image: the
+  8 interior floors' bounds fall on buildings in the image, and 8 player positions from saves fall
+  on lifted fog (too coarse to tell the two apart: they differ by at most 1.7 % of the map).
 - Stacked floors: a building that is a level of its own has several floors with the same bounds
   (2026-12-04: 8 in the first such level; the player ship has 2). The floor shown is the one whose
   MapFloorVolume (FloorName, BrushComponent RelativeLocation/RelativeRotation/RelativeScale3D,
@@ -26,8 +28,13 @@ the newest save.
   fog, and the fogged floor image had the cave shape of Vatra's screenshot of the Local tab.
 - Padding: every floor image checked (2026-12-04, all 36 floors of 0201_PI, 0101_JP, 0202_Tower,
   0502_PlayerShip) is framed by one uniform colour, (104, 67, 33) after decoding, from 1.7 % of the
-  width on 0201_PI to half of it on a cave. It carries nothing, so the crop leaves it out
-  (content_box). Whether the game draws it is not checked.
+  width on 0201_PI to half of it on a cave. The crop leaves it out. The bounds fill the drawn part
+  inside it, not the whole image: on all 36 the drawn part is centred and its size is the bounds
+  times one scale, 3.96 px/m at the texture's full size or 2, 4 times that (a capture padded to a
+  power-of-two image); and on 2026-12-04 two saves in a cave (12:46 and 13:03) fell within 2 px of
+  the player arrow on Vatra's screenshots of the game's Local map, where the whole-image mapping
+  drew the 13:03 one 149 px (38 m on that map) away, outside the cave. Whether the game draws the
+  frame is not checked.
 - Map image: a virtual texture in the .ubulk. Header after the pixel format name: NumLayers,
   WidthInBlocks, HeightInBlocks, TileSize, TileBorderSize, TileDataOffsetPerLayer[], NumMips, Width,
   Height, ChunkIndexPerMip[], BaseOffsetPerMip[], TileOffsetData[] (Width, Height, MaxAddress,
@@ -247,12 +254,30 @@ def uv(bounds, x, y):
 
 
 def world(bounds, u, v):
-    """Inverse of uv: world X, Y (cm) of a spot on the full region map."""
+    """Inverse of uv: world X, Y (cm) of a spot (u, v over the bounds)."""
     minx, miny, maxx, maxy = bounds
     return minx + u * (maxx - minx), maxy + v * (miny - maxy)
 
 
+def _px(bounds, cb, x, y):
+    """Pixel (float) of a world spot (cm) on a floor image whose drawn part is cb."""
+    u, v = uv(bounds, x, y)
+    return cb[0] + u * (cb[2] - cb[0]), cb[1] + v * (cb[3] - cb[1])
+
+
+def to_px(inf, x, y):
+    """Pixel (float) of a world spot (cm) on a floor's map image (as built in cache/assets/maps)."""
+    return _px(inf["bounds"], content_box(inf)[0], x, y)
+
+
+def from_px(inf, px, py):
+    """Inverse of to_px: world X, Y (cm) of a pixel on a floor's map image."""
+    cb = content_box(inf)[0]
+    return world(inf["bounds"], (px - cb[0]) / (cb[2] - cb[0]), (py - cb[1]) / (cb[3] - cb[1]))
+
+
 _me = {"key": None, "value": None}
+_me_lock = threading.Lock()  # the page's requests come in on several threads
 
 
 def player():
@@ -261,20 +286,21 @@ def player():
     local = the floor of local_floor, or None."""
     save = ts.latest_save()
     key = (str(save), save.stat().st_mtime)
-    if _me["key"] != key:
-        import time
+    with _me_lock:
+        if _me["key"] != key:
+            import time
 
-        d = ts.load(save)
-        x, y, z = ts.position(ts.player(d))
-        code = ts.region(d)
-        _me["value"] = {"code": code, "x": x, "y": y, "z": z, "save": save.parent.name,
-                        "time": time.strftime("%H:%M", time.localtime(key[1])), "local": None}
-        try:  # the region map works without it
-            _me["value"]["local"] = local_floor(code, d, (x, y, z)) if code else None
-        except Exception as ex:
-            _me["value"]["local_error"] = f"Local map: {type(ex).__name__}: {ex}"
-        _me["key"] = key
-    return _me["value"]
+            d = ts.load(save)
+            x, y, z = ts.position(ts.player(d))
+            code = ts.region(d)
+            me = {"code": code, "x": x, "y": y, "z": z, "save": save.parent.name,
+                  "time": time.strftime("%H:%M", time.localtime(key[1])), "local": None}
+            try:  # the region map works without it
+                me["local"] = local_floor(code, d, (x, y, z)) if code else None
+            except Exception as ex:
+                me["local_error"] = f"Local map: {type(ex).__name__}: {ex}"
+            _me.update(key=key, value=me)
+        return _me["value"]
 
 
 def _morton(a):
@@ -361,13 +387,15 @@ def image(inf):
 _content = {}
 
 
-def content_box(img, name):
-    """(x0, y0, x1, y1) of a floor image without its padding frame: the bbox of the pixels that
-    differ from the image's edge colour, when one colour holds the whole edge; else the whole
-    image. Cached per image name."""
+def content_box(inf, img=None):
+    """((x0, y0, x1, y1), size) of a floor's map image (image(inf), or img): the drawn part without
+    the padding frame, i.e. the bbox of the pixels that differ from the image's edge colour when one
+    colour holds the whole edge, else the whole image; and the image width. Cached per image."""
     from PIL import Image, ImageChops
 
+    name = inf["image"]
     if name not in _content:
+        img = img or image(inf)
         w, h = img.size
         cols = set()
         for b in ((0, 0, w, 1), (0, h - 1, w, h), (0, 0, 1, h), (w - 1, 0, w, h)):
@@ -377,7 +405,7 @@ def content_box(img, name):
         if len(cols) == 1:
             diff = ImageChops.difference(img, Image.new("RGB", img.size, cols.pop())).convert("L")
             box = diff.point(lambda p: 255 if p > 6 else 0).getbbox()
-        _content[name] = box or (0, 0, w, h)
+        _content[name] = (box or (0, 0, w, h), w)
     return _content[name]
 
 
@@ -423,17 +451,17 @@ def render(code, inf=None):
         if base is None:
             return None
         size = base.width
+        cb = content_box(inf, base)[0]
         mask = Image.new("L", base.size, 0)
         fg = fog(ts.load(save), code, inf)
         if fg:
             m, fb = fg
-            (u0, v0), (u1, v1) = uv(inf["bounds"], fb[0], fb[3]), uv(inf["bounds"], fb[2], fb[1])
-            x0, y0, x1, y1 = round(u0 * size), round(v0 * size), round(u1 * size), round(v1 * size)
+            (x0, y0), (x1, y1) = _px(inf["bounds"], cb, fb[0], fb[3]), _px(inf["bounds"], cb, fb[2], fb[1])
+            x0, y0, x1, y1 = round(x0), round(y0), round(x1), round(y1)
             mask.paste(m.resize((x1 - x0, y1 - y0), Image.BILINEAR), (x0, y0))
             mask = mask.filter(ImageFilter.GaussianBlur(6))
         out = Image.composite(base, Image.new("RGB", base.size, (7, 12, 22)), mask)
         box = mask.point(lambda p: 255 if p > 40 else 0).getbbox() or (0, 0, size, size)
-        cb = content_box(base, inf["image"])
         box = (max(cb[0], box[0] - PAD), max(cb[1], box[1] - PAD), min(cb[2], box[2] + PAD), min(cb[3], box[3] + PAD))
         if box[0] >= box[2] or box[1] >= box[3]:  # lifted fog only on the padding
             box = cb
@@ -441,7 +469,8 @@ def render(code, inf=None):
         f = MAPS / f"{inf['image'].rsplit('/', 1)[-1]}_fog.png"
         crop.save(f)
         res = {"img": f"maps/{f.name}?v={int(key[1])}", "w": crop.width, "h": crop.height,
-               "x0": box[0], "y0": box[1], "size": size, "bounds": inf["bounds"], "floor": inf["floor"]}
+               "x0": box[0], "y0": box[1], "size": size, "bounds": inf["bounds"], "content": cb,
+               "floor": inf["floor"]}
         _render[ck] = {"key": key, "out": res}
         return res
 
@@ -479,8 +508,8 @@ def annotate(state):
         return code not in shown or floor_at(code, *pos) in (None, r["floor"])
 
     def spot(r, x, y):
-        u, v = uv(r["bounds"], x, y)
-        return round(u * r["size"] - r["x0"]), round(v * r["size"] - r["y0"])
+        px, py = _px(r["bounds"], r["content"], x, y)
+        return round(px - r["x0"]), round(py - r["y0"])
 
     for e in state["entries"]:
         code, pos = e.get("map"), e.get("pos")
@@ -541,8 +570,8 @@ def _local(state, me, w):
         return None
 
     def spot(x, y):
-        u, v = uv(r["bounds"], x, y)
-        mx, my = round(u * r["size"] - r["x0"]), round(v * r["size"] - r["y0"])
+        px, py = _px(r["bounds"], r["content"], x, y)
+        mx, my = round(px - r["x0"]), round(py - r["y0"])
         return (mx, my) if 0 <= mx <= r["w"] and 0 <= my <= r["h"] else None
 
     def here(pos):
@@ -572,12 +601,13 @@ def _local(state, me, w):
 
 
 def click_to_world(code, u, v, floor=None):
-    """World X, Y (cm) of a click on a full floor map (u, v from 0 to 1): the region map, or the
-    region's floor named floor (the Local map); None if there is no such map."""
+    """World X, Y (cm) of a click on a full floor map image (u, v from 0 to 1 over the whole image):
+    the region map, or the region's floor named floor (the Local map); None if there is no such map."""
     inf = info(code) if floor is None else next((f for f in floors(code) if f["floor"] == floor), None)
     if inf is None or not (0 <= u <= 1 and 0 <= v <= 1):
         return None
-    return world(inf["bounds"], u, v)
+    size = content_box(inf)[1]
+    return from_px(inf, u * size, v * size)
 
 
 if __name__ == "__main__":

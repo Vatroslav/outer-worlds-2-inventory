@@ -10,6 +10,7 @@ native function is called directly with padded buffers (see `_kraken_raw`).
 """
 
 import struct
+import threading
 from pathlib import Path
 
 
@@ -121,6 +122,10 @@ class IoStore:
         if self.flags & 8 and dis:
             self._read_dir_index(d[p : p + dis])
         self._fh = None
+        # one file handle for the container: seek + read must not interleave between threads (the
+        # page's requests and worlditems' background read; 2026-12-04 that gave "Kraken block could
+        # not be decompressed")
+        self._fh_lock = threading.Lock()
 
     def _read_dir_index(self, b):
         def fstr(q):
@@ -165,16 +170,17 @@ class IoStore:
 
     def read_chunk(self, index):
         off, length = self.offlen[index]
-        if self._fh is None:
-            self._fh = open(self.ucas, "rb")
         bs = self.block_size
         first = off // bs
         last = (off + length - 1) // bs
         out = bytearray()
         for bi in range(first, last + 1):
             boff, csize, usize, meth = self.blocks[bi]
-            self._fh.seek(boff)
-            raw = self._fh.read(csize)
+            with self._fh_lock:
+                if self._fh is None:
+                    self._fh = open(self.ucas, "rb")
+                self._fh.seek(boff)
+                raw = self._fh.read(csize)
             if meth == 0:
                 out += raw[:usize]
             elif self.methods[meth].lower() == "oodle":
