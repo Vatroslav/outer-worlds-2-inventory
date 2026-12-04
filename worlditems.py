@@ -401,10 +401,11 @@ def ever_had(d, code):
 
 
 def ever_emptied(d, code):
-    """GUIDs of containers emptied in this save or in any copy in save-backups/. A record can lose
-    its inventory block later, and then reads like a container never opened: checked 2026-12-04 on
-    the body whose loose stacks were taken on 2026-11-29 (emptied() from 22:19 on); since
-    2026-12-02 23:36 its record has no inventory block, and the map showed its quest item again."""
+    """GUIDs of containers emptied in this save or in any copy in save-backups/. Added 2026-12-04
+    for the body whose loose stacks were taken on 2026-11-29, which from 2026-12-02 23:36 on read
+    like a container never opened. That was the reader, not the save: its block went from version
+    0b to 0c and the old reader only knew 0b (2026-12-05: with inventory_block it is emptied in
+    every copy from 2026-11-29 22:19 on, 667 of 671). Kept as a safety net."""
     _backups(code)
     return emptied(_level(d, code)).union(*(v for (_k, c), v in _empty.items() if c == code))
 
@@ -480,24 +481,50 @@ def destroyed(lvl):
     return set()
 
 
-INV_BLOCK = re.compile(rb"CSHF\x00.{16}\x01\x02\x0b(.{4})", re.S)
-ENTRY = re.compile(rb"\x02\x00\x00\x00\x01\x00\x00\x00.{4}(\x01?)\x01\x0b\x01\x00", re.S)
+SUB = re.compile(rb"\x05\x00\x00\x00CSHF\x00")
+INV_VERSIONS = (0x0B, 0x0C)  # a new version byte after a patch must be checked and added here
+ENTRY = re.compile(rb"\x02\x00\x00\x00\x01\x00\x00\x00.{4}(\x02?)\x01\x0b\x01\x00", re.S)
+
+
+def inventory_block(lvl, st, end):
+    """(payload start, payload end, count) of the inventory sub-record in the actor record
+    lvl[st:end], or None. An actor record holds sub-records `05 00 00 00 "CSHF" 00` [u32 type][u32]
+    [u32 index][u32 len][payload]; the inventory payload is `01 02 <version>` [u32 count], then
+    either the entries from +15 on (as in Player.dat: kind byte at +63, 1 = stack, 2 = gear; a mod
+    item has one extra byte 02 after its id and no kind byte, it is a stack) or, with count 0,
+    [u32][u32][u32 1] and zeros (len 47, 51, 52 or 56). Checked 2026-12-05 on every 5th copy in
+    save-backups/ (134 copies, 494 level states): in each level state exactly one type number has
+    entries at +15, every other payload of that type is such an empty block, and no payload of
+    another type looks like one; on all 670 copies the entries found match the count in every
+    block. The version byte (third byte) is 0b in every copy and 0c from the first save on game
+    2.1.0 (2026-12-02 22:46) on; saves since then hold both. Other record types start `01 02 0b` or
+    `01 02 0c` too, so the version alone doesn't find the block, and payloads `01 02 01` of another
+    type can look like an empty block, so the version is checked (INV_VERSIONS)."""
+    for s in SUB.finditer(lvl, st, end):
+        ln = struct.unpack_from("<I", lvl, s.end() + 12)[0]
+        p = s.end() + 16
+        if ln < 19 or p + ln > end or lvl[p : p + 2] != b"\x01\x02" or lvl[p + 2] not in INV_VERSIONS:
+            continue
+        (count,) = struct.unpack_from("<I", lvl, p + 3)
+        if (count and ENTRY.match(lvl, p + 15)) or (not count and struct.unpack_from("<I", lvl, p + 15)[0] == 1):
+            return p, p + ln, count
+    return None
 
 
 def emptied(lvl):
     """GUIDs of containers (chests, bodies) the player has taken the loose items from: the record
-    holds an inventory block (`01 02 0b` [u32 count] + entries as in Player.dat, byte +63 = kind,
-    1 = stack) with no stack left, only gear. Checked 2026-12-02 on a body whose two default stacks
-    (a quest item and a drug) were taken between two saves: the block went from 2 stacks + 2 gear to
-    2 gear. A container without the block hasn't been opened. Taking only some stacks isn't seen."""
+    holds an inventory block (see inventory_block) with no stack left, only gear or nothing. Checked
+    2026-12-02 on a body whose two default stacks (a quest item and a drug) were taken between two
+    saves: the block went from 2 stacks + 2 gear to 2 gear. A container without the block hasn't
+    been opened. Taking only some stacks isn't seen."""
     out = set()
     for m in RECORD.finditer(lvl):
         (size,) = struct.unpack("<I", m.group(2))
-        st, end = m.start() + 24, m.start() + 24 + size
-        b = INV_BLOCK.search(lvl, st, end)
+        b = inventory_block(lvl, m.start() + 24, m.start() + 24 + size)
         if b is None:
             continue
-        kinds = [lvl[e.start() + 63 + len(e.group(1))] for e in ENTRY.finditer(lvl, b.end(), end)]
+        p, end, _count = b
+        kinds = [1 if e.group(1) else lvl[e.start() + 63] for e in ENTRY.finditer(lvl, p + 15, end)]
         if 1 not in kinds:
             out.add(m.group(1))
     return out
