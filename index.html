@@ -126,6 +126,7 @@ body.no-inv #invControls, body.no-inv #detail { display: none; }
 .lv .why { color: #c4d2e1; font-size: 15px; margin-top: 2px; }
 .lv.done .what { color: #5fe07a; }
 .lv.later .what { color: #8ea3bb; }
+.lv .what .pts.ok { color: #5fe07a; }
 .lk { display: flex; gap: 12px; align-items: center; padding: 8px 4px; border-bottom: 1px solid rgba(61, 94, 134, .3); }
 .lk img.shot { flex: 0 0 auto; width: 200px; height: auto; border: 1px solid var(--line); border-radius: 2px; cursor: zoom-in; background: #000; }
 .lk { flex-wrap: wrap; }
@@ -680,6 +681,30 @@ const LATER = [
   { skill: "Leadership", why: "Stays at 2 unless you go for Negotiator (Speech 9 and Leadership 9). " +
     "Per point: companions +8 % damage, +4 % health." },
 ];
+// Perks: the order to buy them (advice, 2026-12-04), id = internal name as in the save (save.perks).
+// Requirements and effects from the Fextralife page of each perk (edited 2026-09-21, before patch
+// 2.1.0): "perks" = perks bought before, "after" = perks that must be bought first. Reward perks
+// aren't counted (whether the game counts them: not checked).
+const PERKS = [
+  { id: "EdenWindage", name: "Eden Windage", req: { perks: 4, after: ["CrabbleRancher"], skills: { Guns: 3 } },
+    does: "+25 % range and +25 % weak-spot damage with marksman rifles, pistols and sniper rifles.",
+    why: "Your rifle from a distance, on top of Sharpshooter and Observation's weak-spot bonus." },
+  { id: "FaceReader", name: "Face Reader", req: { perks: 2, skills: { Observation: 5 } },
+    does: "+20 % damage to humans. Dialogue options that lower a faction's opinion of you are highlighted.",
+    why: "Damage and help in conversations." },
+  { id: "TwoBirdsOneBullet", name: "Trick Shot", req: { perks: 2, skills: { Guns: 1, Observation: 1 } },
+    does: "A weak-spot kill ricochets into a second enemy nearby.", why: "Needed for Keen Observer." },
+  { id: "KeenObserver", name: "Keen Observer", req: { perks: 3, after: ["TwoBirdsOneBullet"], skills: { Observation: 8 } },
+    does: "+25 % weak-spot damage while crouched and not moving.", why: "Shooting from cover; Observation 8 is the goal in the skill plan." },
+  { id: "Charlatan", name: "Charlatan", req: { perks: 4, skills: { Speech: 6 } },
+    does: "Lies are more believable; enemies target you less.", why: "Speech, your main skill. Needed for Tall Tale Teller." },
+  { id: "TallTaleTeller", name: "Tall Tale Teller", req: { perks: 7, after: ["Charlatan"], skills: { Speech: 10 } },
+    does: "+20 % damage to enemies not targeting you. Most lies are believed, and more topics can be lied about.",
+    why: "The end of the Speech line." },
+];
+const PERK_NAMES = { SpaceRanger: "Space Ranger", CrabbleRancher: "Crabble Rancher", APRounds: "Penetrating Shots",
+  ...Object.fromEntries(PERKS.map((p) => [p.id, p.name])) };
+const perkName = (id) => PERK_NAMES[id] || id.replace(/([a-z])([A-Z])/g, "$1 $2");
 const normSkill = (s) => s.toLowerCase().replace(/[^a-z]/g, "");  // "Science!" in the game, Science in the save
 const shownSkill = (k, names) => (k === "science" ? "Science!" : names.find((n) => normSkill(n) === k) || k);
 
@@ -752,7 +777,29 @@ function renderLevelUp() {
   for (const l of LATER) {
     html += row("&middot;", " later", `${esc(l.skill)} ${have(l.skill)}`, esc(l.why));
   }
-  $("main").innerHTML = html + `</section>`;
+  html += `</section>` + perksHtml(ab, have, row);
+  $("main").innerHTML = html;
+}
+
+// Perks: what you have, when the next perk point comes, the PERKS order with what each still needs.
+function perksHtml(ab, have, row) {
+  const lvl = ab.level;
+  const next = lvl ? lvl + (lvl % 2 ? 1 : 2) : null;
+  let html = `<section><h2>Perks <small>${ab.perks ? ab.perks.length + " bought" : "not read from the save"}` +
+    (next ? ` &middot; a perk point comes every even level, next at level ${next}` : "") + `</small></h2><div class="divider"></div>`;
+  if (!ab.perks) return html + `</section>`;
+  html += row("&#10003;", " done", ab.perks.map((id) => esc(perkName(id))).join(", "), "");
+  let i = 0;
+  for (const p of PERKS) {
+    if (ab.perks.includes(p.id)) continue;
+    i += 1;
+    const miss = Object.entries(p.req.skills || {}).filter(([s, n]) => have(s) < n).map(([s, n]) => `${s} ${n}`);
+    if ((p.req.perks || 0) > ab.perks.length) miss.push(`${p.req.perks} perks bought (you have ${ab.perks.length})`);
+    for (const a of p.req.after || []) if (!ab.perks.includes(a)) miss.push(perkName(a));
+    const st = miss.length ? `<span class="pts">needs ${esc(miss.join(", "))}</span>` : `<span class="pts ok">available now</span>`;
+    html += row(i, "", `${esc(p.name)} ${st}`, `${esc(p.does)} ${esc(p.why)}`);
+  }
+  return html + `</section>`;
 }
 
 // --- Read aloud: play / pause for the separate reader -------------------------------------

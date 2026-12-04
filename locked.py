@@ -211,9 +211,9 @@ _abilities = {"key": None, "value": None}
 
 
 def abilities():
-    """Skills, traits and player level in the newest save: {"save", "skills", "traits", "level"},
-    cached per save file. level is None when Metadata.dat can't be read (the Level up view then
-    says so)."""
+    """Skills, traits, player level and perks bought in the newest save: {"save", "skills",
+    "traits", "level", "perks"}, cached per save file. level / perks are None when they can't be
+    read (the Level up view then says so)."""
     f = ts.latest_save()
     key = (str(f), f.stat().st_mtime)
     if _abilities["key"] != key:
@@ -222,7 +222,12 @@ def abilities():
             lvl = ts.player_level(f.parent)
         except (OSError, ValueError, struct.error):
             lvl = None
-        _abilities["value"] = {"save": f.parent.name, "skills": ts.skills(p), "traits": ts.traits(p), "level": lvl}
+        try:
+            perks = ts.perks(p)
+        except ValueError:
+            perks = None
+        _abilities["value"] = {"save": f.parent.name, "skills": ts.skills(p), "traits": ts.traits(p), "level": lvl,
+                               "perks": perks}
         _abilities["key"] = key
     return _abilities["value"]
 

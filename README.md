@@ -26,8 +26,10 @@ so it looks like the game.
 - **Read** view: play and pause for a separate read-aloud program (see below).
 - **Level up** view: the order for your next skill points, from your level and skills in the newest
   save (a skill can't go above your level): the planned skills up to their goal, then the fewest
-  points that open the most checks in Locked, then the skills that wait. The plan and its reasons
-  are the `PLAN` and `LATER` lists in `index.html`.
+  points that open the most checks in Locked, then the skills that wait. Below it the perks: the
+  ones you bought (from the save), when the next perk point comes, and the order to buy the next
+  ones with what each still needs. The advice is in the `PLAN`, `LATER` and `PERKS` lists in
+  `index.html`.
 - **Save backups**: every save the game writes is copied into `save-backups/` (see below).
 
 It only reads files. Saves and the game install are never changed, and nothing is injected into

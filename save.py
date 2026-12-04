@@ -47,6 +47,16 @@ Container and Player.dat basics are also documented in swallace17/tow2-save-brid
   the first save, 6 at the respec of 2026-12-02, 8 on 2026-12-04 (the level the player gave from
   the game that day), never lower than an earlier save. The level-ups 6 -> 7 and 7 -> 8 each added
   4 points to the skills; up to level 5 it was 2 per level-up (why it changed: not checked).
+- Perks bought: Player.dat lists the player's objects as `[u32 0][u32 len][path][u32 len][class_C]`;
+  the `/Game/Blueprints/Perks/Player/Perk_Player_<Name>` entries BEFORE the first
+  `/Game/Blueprints/Traits/` entry are the perks bought. Checked 2026-12-04 on all 377 save copies
+  against the notes: Space Ranger from 29.11., + Sharpshooter 30.11., Sharpshooter, Commando and
+  Crabble Rancher after the respec of 2026-12-02, + Space Ranger 2026-12-04 (the player's own
+  reports each time). Perk_Player entries after the traits are other perks the player has marked:
+  on 30.11. they plus the bought ones were exactly the 10 favorites of the game's Perks screen.
+  Internal names can differ from the game's: TwoBirdsOneBullet is Trick Shot and APRounds is
+  Penetrating Shots (their packages hold those names' text ids). Reward perks (Perks/Reward/) are
+  left out.
 
 Usage:
   python save.py            # inventory of the newest save
@@ -307,6 +317,17 @@ def skills(p):
 def traits(p):
     """Names of the player's traits (e.g. Brilliant)."""
     return sorted({m.group(1).decode() for m in re.finditer(rb"/Game/Blueprints/Traits/([A-Za-z0-9]+?)Trait\x00", p)})
+
+
+PERK = re.compile(rb"\x00\x00\x00\x00.\x00\x00\x00/Game/Blueprints/Perks/Player/Perk_Player_([A-Za-z0-9_]+)\x00", re.S)
+
+
+def perks(p):
+    """Internal names of the perks bought (e.g. SpaceRanger), see the docstring above."""
+    t = p.find(b"/Game/Blueprints/Traits/")
+    if t < 0:
+        raise ValueError("perks: no traits in Player.dat")
+    return [m.group(1).decode() for m in PERK.finditer(p, 0, t)]
 
 
 EQUIP = re.compile(r"/(?:WEAP|Armor)/")
