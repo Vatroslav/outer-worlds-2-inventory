@@ -24,8 +24,9 @@ From the newest save:
   (see hidden): a picked-up quest pickup, or one that isn't out in the world (yet). Items whose
   pickup or container is destroyed, hidden or switched off are left out. An actor in none of
   these hasn't been touched.
-- Items in containers count as taken when the container has no stack left in the save (see
-  emptied), or when the item is in the inventory now or in any copy in save-backups/. Which item
+- Items in containers count as taken when the container has no stack left in the save or in any
+  copy in save-backups/ (see emptied, ever_emptied), or when the item is in the inventory now or in
+  any copy. Which item
   a saved container entry is, isn't decoded yet.
 - Explored: the item's spot is lifted in the fog of war. Inside the bounds of a sub-floor (town,
   cave, building) only that floor's fog counts, so a cave under explored ground stays hidden.
@@ -371,24 +372,41 @@ def static(code):
 # --- save -----------------------------------------------------------------------------------
 
 _had = {}  # backup folder -> set of item paths in its inventory
+_empty = {}  # (backup folder, region) -> GUIDs of containers emptied in it
 
 
 def _inventory_paths(d):
     return {it["path"] for it in ts.inventory(ts.player(d))}
 
 
-def ever_had(d):
-    """Item paths in the inventory of this save and of every copy in save-backups/."""
-    out = set(_inventory_paths(d))
+def _backups(code):
+    """Reads every copy in save-backups/ not read yet (each one once per region)."""
     for f in BACKUPS.glob("*/SaveGame.dat") if BACKUPS.exists() else []:
         k = f.parent.name
-        if k not in _had:
-            try:
-                _had[k] = _inventory_paths(ts.load(f))
-            except Exception:
-                _had[k] = set()
-        out |= _had[k]
-    return out
+        if k in _had and (k, code) in _empty:
+            continue
+        try:
+            d = ts.load(f)
+            _had[k] = _inventory_paths(d)
+            _empty[(k, code)] = emptied(_level(d, code))
+        except Exception:
+            _had.setdefault(k, set())
+            _empty[(k, code)] = set()
+
+
+def ever_had(d, code):
+    """Item paths in the inventory of this save and of every copy in save-backups/."""
+    _backups(code)
+    return set(_inventory_paths(d)).union(*_had.values())
+
+
+def ever_emptied(d, code):
+    """GUIDs of containers emptied in this save or in any copy in save-backups/. A record can lose
+    its inventory block later, and then reads like a container never opened: checked 2026-12-04 on
+    the body whose loose stacks were taken on 2026-11-29 (emptied() from 22:19 on); since
+    2026-12-02 23:36 its record has no inventory block, and the map showed its quest item again."""
+    _backups(code)
+    return emptied(_level(d, code)).union(*(v for (_k, c), v in _empty.items() if c == code))
 
 
 def _level(d, code):
@@ -557,8 +575,9 @@ def visible(code, d):
     me = ts.position(ts.player(d))
     off = gone(d, code)
     dropped = removed()
-    empty = emptied(_level(d, code))
-    had = ever_had(d) if any(i["where"] == "container" for i in items) else set()
+    boxes = any(i["where"] == "container" for i in items)
+    empty = ever_emptied(d, code) if boxes else set()
+    had = ever_had(d, code) if boxes else set()
     seen = Explored(d, code)
     out = []
     for it in items:
