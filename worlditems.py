@@ -486,11 +486,13 @@ class Explored:
     def __init__(self, d, code):
         import worldmap
 
+        self.code = code
         self.floors = []
         for f in worldmap.floors(code):
             fg = worldmap.fog(d, code, f)
             self.floors.append((f, fg))
         self.default = max(self.floors, key=lambda x: _area(x[0]["bounds"]), default=(None, None))
+        self.stacked = bool(worldmap.stacked(code))
 
     @staticmethod
     def _lit(fg, x, y):
@@ -506,7 +508,14 @@ class Explored:
                     return True
         return False
 
-    def __call__(self, x, y):
+    def __call__(self, x, y, z=None):
+        if self.stacked and z is not None:  # floors on top of each other: the one whose volume holds the spot
+            import worldmap
+
+            name = worldmap.floor_at(self.code, x, y, z)
+            hit = [fg for f, fg in self.floors if f["floor"] == name]
+            if hit:
+                return self._lit(hit[0], x, y)
         subs = [(f, fg) for f, fg in self.floors if f is not self.default[0] and _inside(f["bounds"], x, y)]
         if subs:
             return any(self._lit(fg, x, y) for _f, fg in subs)
@@ -547,8 +556,8 @@ def visible(code, d):
             continue
         if it["where"] == "container" and (it["item"] in had or it["guid"] in empty):
             continue
-        x, y, _z = it["pos"]
-        if seen(x, y):
+        x, y, z = it["pos"]
+        if seen(x, y, z):
             dx, dy = (it["pos"][0] - me[0]) / 100, (it["pos"][1] - me[1]) / 100
             out.append({"pos": it["pos"], "cat": it["cat"], "where": it["where"], "spot": it.get("spot", ""),
                         "dz": round((it["pos"][2] - me[2]) / 100), "dist": round(math.hypot(dx, dy)),

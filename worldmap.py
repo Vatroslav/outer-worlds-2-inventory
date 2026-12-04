@@ -3,12 +3,22 @@ where the fog of war in the newest save is lifted, with world positions placed o
 quest items and collectibles (worlditems.py), your own markers (markers.py) and where you stood in
 the newest save.
 
-- Map data: /Game/Maps/MapInformationData/<code>_MapInformation (class MapInformation; needs the
-  usmap mappings). Areas -> Floors hold MapImage, MapMinBounds and MapMaxBounds (Vector2D, cm). The
+- Region code = the persistent level (save.region). Its map data is the one MapInformation package
+  the level imports (map_package; the names don't always match the level's, checked 2026-12-04
+  on all 28 levels named *_P under /Maps/: each imports exactly one), else
+  /Game/Maps/MapInformationData/<code>_MapInformation (class MapInformation; needs the usmap
+  mappings). Areas -> Floors hold MapImage, MapMinBounds and MapMaxBounds (Vector2D, cm). The
   region's own floor is the one with the largest bounds; interiors are smaller floors in the same
   world coordinates. u = (X - Min.X) / (Max.X - Min.X), v = (Y - Max.Y) / (Min.Y - Max.Y): Min.Y
   holds the bottom edge. Checked 2026-12-01 on 0201_PI: the 8 interior floors' bounds fall on
   buildings in the image, and 8 player positions from saves fall on lifted fog.
+- Stacked floors: a building that is a level of its own has several floors with the same bounds
+  (2026-12-04: 8 in the first such level; the player ship has 2). The floor shown is the one whose
+  MapFloorVolume (FloorName, BrushComponent RelativeLocation/RelativeRotation/RelativeScale3D,
+  BodySetup AggGeom ConvexElems VertexData) holds where you stood in the newest save (floor_for);
+  checked 2026-12-04 on one save: the player stood in the ground floor's volume and on that
+  floor's lifted fog. The fog of war blob is per floor, so only that floor's explored part shows,
+  and items on other floors are left off the map.
 - Map image: a virtual texture in the .ubulk. Header after the pixel format name: NumLayers,
   WidthInBlocks, HeightInBlocks, TileSize, TileBorderSize, TileDataOffsetPerLayer[], NumMips, Width,
   Height, ChunkIndexPerMip[], BaseOffsetPerMip[], TileOffsetData[] (Width, Height, MaxAddress,
@@ -42,16 +52,45 @@ PAD = 120  # px around the lifted fog in the cropped map
 _lock = threading.Lock()
 _info = {}
 _render = {}
+_pkg = {}
+_vol = {}
+
+
+def _level_keys(code):
+    """IoStore keys of a persistent level (<code>_P.umap) and its world partition cells."""
+    s = game.store()
+    main = f"/{code.lower()}_p.umap"
+    cells = f"/{code.lower()}_p/_generated_/"
+    return [k for k in s.files if k.lower().endswith(main) or (cells in k.lower() and k.lower().endswith(".umap"))]
+
+
+def map_package(code):
+    """Game path of a region's MapInformation package: the one its persistent level imports, else
+    /Game/Maps/MapInformationData/<code>_MapInformation."""
+    if code not in _pkg:
+        path = f"/Game/Maps/MapInformationData/{code}_MapInformation"
+        s = game.store()
+        main = f"/{code.lower()}_p.umap"
+        key = next((k for k in s.files if k.lower().endswith(main)), None)
+        if key is not None:
+            imps = ZenPackage(s.read_chunk(s.files[key])).imported_packages()
+            found = [n for n in imps if n.startswith("/Game/Maps/MapInformationData/")]
+            if len(found) == 1:
+                path = found[0]
+        _pkg[code] = path
+    return _pkg[code]
 
 
 def floors(code):
-    """[{image, area, floor, bounds: (minx, miny, maxx, maxy)}] of every floor of a region: its own
-    floor and the sub-floors (towns, caves, buildings) in the same world coordinates."""
+    """[{image, area, floor, bounds: (minx, miny, maxx, maxy), pkg}] of every floor of a region: its
+    own floor and the sub-floors (towns, caves, buildings) in the same world coordinates. pkg is the
+    MapInformation package name, the start of the floors' fog of war blob names."""
     if code in _info:
         return _info[code]
     out = []
     m = usmap.mappings()
-    raw = game.package_bytes(f"/Game/Maps/MapInformationData/{code}_MapInformation") if m else None
+    path = map_package(code) if m else None
+    raw = game.package_bytes(path) if path else None
     if raw is not None:
         import props
 
@@ -64,15 +103,106 @@ def floors(code):
                 lo = struct.unpack("<2d", f["MapMinBounds"])
                 hi = struct.unpack("<2d", f["MapMaxBounds"])
                 out.append({"image": f["MapImage"].split(".")[0], "area": area,
-                            "floor": f["FloorVolumeName"], "bounds": (*lo, *hi)})
+                            "floor": f["FloorVolumeName"], "bounds": (*lo, *hi),
+                            "pkg": path.rsplit("/", 1)[-1]})
     _info[code] = out
     return out
 
 
+def _area(f):
+    b = f["bounds"]
+    return abs(b[2] - b[0]) * abs(b[3] - b[1])
+
+
+def _rot(pitch, yaw, roll):
+    """Rows X, Y, Z axis of an FRotator (degrees), as in UE's FRotationMatrix."""
+    import math
+
+    sp, cp = math.sin(math.radians(pitch)), math.cos(math.radians(pitch))
+    sy, cy = math.sin(math.radians(yaw)), math.cos(math.radians(yaw))
+    sr, cr = math.sin(math.radians(roll)), math.cos(math.radians(roll))
+    return ((cp * cy, cp * sy, sp),
+            (sr * sp * cy - cr * sy, sr * sp * sy + cr * cy, -sr * cp),
+            (-(cr * sp * cy + sr * sy), cy * sr - cr * sp * sy, cr * cp))
+
+
+def volumes(code):
+    """[(floor name, (minx, miny, minz, maxx, maxy, maxz) cm)] of a region's MapFloorVolumes: the
+    world box around each volume's convex hull."""
+    if code in _vol:
+        return _vol[code]
+    import worlditems
+
+    s = game.store()
+    out = []
+    for k in _level_keys(code):
+        raw = s.read_chunk(s.files[k])
+        if b"MapFloorVolume" not in raw:
+            continue
+        p = worlditems._Pkg(raw)
+        for i, e in enumerate(p.z.exports):
+            if p.actor(i) != i or p.native(i) != "MapFloorVolume":
+                continue
+            name = p.read(i, "MapFloorVolume").get("FloorName")
+            comp = next((j for j in p.children.get(i, []) if p.native(j) == "BrushComponent"), None)
+            if not name or comp is None:
+                continue
+            c = p.read(comp, "BrushComponent")
+            loc = struct.unpack("<3d", c["RelativeLocation"]) if "RelativeLocation" in c else (0, 0, 0)
+            scale = struct.unpack("<3d", c["RelativeScale3D"]) if "RelativeScale3D" in c else (1, 1, 1)
+            rot = _rot(*struct.unpack("<3d", c["RelativeRotation"])) if "RelativeRotation" in c else None
+            pts = []
+            for g in p.children.get(comp, []):
+                if p.native(g) != "BodySetup":
+                    continue
+                for el in (p.read(g, "BodySetup").get("AggGeom") or {}).get("ConvexElems") or []:
+                    for vb in el.get("VertexData") or []:
+                        v = [a * b for a, b in zip(struct.unpack("<3d", vb), scale)]
+                        if rot:
+                            v = [v[0] * rot[0][n] + v[1] * rot[1][n] + v[2] * rot[2][n] for n in range(3)]
+                        pts.append([a + b for a, b in zip(v, loc)])
+            if pts:
+                out.append((name, (*(min(q[n] for q in pts) for n in range(3)), *(max(q[n] for q in pts) for n in range(3)))))
+    _vol[code] = out
+    return out
+
+
+def floor_at(code, x, y, z):
+    """Name of the floor whose volume holds a world spot (cm), the smallest such volume; or None."""
+    hit = [(abs((b[3] - b[0]) * (b[4] - b[1]) * (b[5] - b[2])), n) for n, b in volumes(code)
+           if b[0] <= x <= b[3] and b[1] <= y <= b[4] and b[2] <= z <= b[5]]
+    return min(hit)[1] if hit else None
+
+
+def stacked(code):
+    """The floors that share the region's largest bounds, if more than one (a building of stacked
+    floors), else []."""
+    fl = floors(code)
+    if not fl:
+        return []
+    big = max(_area(f) for f in fl)
+    top = [f for f in fl if _area(f) == big]
+    return top if len(top) > 1 else []
+
+
+def floor_for(code, pos=None):
+    """The floor of a region to show: its own floor (largest bounds); among stacked floors the one
+    whose volume holds pos (x, y, z cm), else the first. None if the region has no map data."""
+    fl = floors(code)
+    if not fl:
+        return None
+    top = stacked(code)
+    if top and pos is not None:
+        name = floor_at(code, *pos)
+        hit = next((f for f in top if f["floor"] == name), None)
+        if hit:
+            return hit
+    return max(fl, key=_area)
+
+
 def info(code):
     """The region's own floor (the one with the largest bounds), or None."""
-    return max(floors(code), key=lambda f: abs(f["bounds"][2] - f["bounds"][0]) * abs(f["bounds"][3] - f["bounds"][1]),
-               default=None)
+    return floor_for(code)
 
 
 def uv(bounds, x, y):
@@ -90,16 +220,16 @@ _me = {"key": None, "value": None}
 
 
 def player():
-    """{code, x, y, save, time} of where you stood in the newest save (cm), cached per save file.
-    Region as in worlditems (save.region: the area music tag, else LevelRefs.dat)."""
+    """{code, x, y, z, save, time} of where you stood in the newest save (cm), cached per save file.
+    Region as in worlditems (save.region: the persistent level, else the area music tag)."""
     save = ts.latest_save()
     key = (str(save), save.stat().st_mtime)
     if _me["key"] != key:
         import time
 
         d = ts.load(save)
-        x, y, _z = ts.position(ts.player(d))
-        _me["value"] = {"code": ts.region(d), "x": x, "y": y, "save": save.parent.name,
+        x, y, z = ts.position(ts.player(d))
+        _me["value"] = {"code": ts.region(d), "x": x, "y": y, "z": z, "save": save.parent.name,
                         "time": time.strftime("%H:%M", time.localtime(key[1]))}
         _me["key"] = key
     return _me["value"]
@@ -173,14 +303,13 @@ def _vt_image(path):
     return img
 
 
-def image(code):
-    """The region map image (cache/assets/maps/<code>.png, built once), or None."""
+def image(inf):
+    """A floor's map image (cache/assets/maps/<image name>.png, built once), or None."""
     from PIL import Image
 
-    inf = info(code)
     if inf is None:
         return None
-    f = MAPS / f"{code}.png"
+    f = MAPS / f"{inf['image'].rsplit('/', 1)[-1]}.png"
     if not f.exists():
         MAPS.mkdir(parents=True, exist_ok=True)
         _vt_image(inf["image"]).save(f)
@@ -192,7 +321,7 @@ def fog(d, code, inf):
     from PIL import Image
 
     # case differs between the map data and the save: floor Fairfield is FOW_..._FairField_FairField_
-    prefix = f"FOW_{code}_MapInformation_{inf['area']}_{inf['floor']}_".lower()
+    prefix = f"FOW_{inf['pkg']}_{inf['area']}_{inf['floor']}_".lower()
     for k, (st, sz) in ts.entries(d).items():
         if k.lower().startswith(prefix):
             b = d[st : st + sz]
@@ -212,19 +341,19 @@ def fog(d, code, inf):
     return None
 
 
-def render(code):
-    """{img, w, h, x0, y0, size, bounds} of the region map cropped to the lifted fog of the newest
-    save (cache/assets/maps/<code>_fog.png); rebuilt when the newest save changes. None if the
-    region has no readable map."""
+def render(code, inf=None):
+    """{img, w, h, x0, y0, size, bounds, floor} of a floor's map (default: the region's own floor)
+    cropped to the lifted fog of the newest save (cache/assets/maps/<image name>_fog.png); rebuilt
+    when the newest save changes. None if the region has no readable map."""
     from PIL import Image, ImageFilter
 
     save = ts.latest_save()
-    key = (str(save), save.stat().st_mtime)
+    inf = inf or info(code)
+    key = (str(save), save.stat().st_mtime, inf and inf["image"])
     with _lock:
         if code in _render and _render[code]["key"] == key:
             return _render[code]["out"]
-        inf = info(code)
-        base = image(code) if inf else None
+        base = image(inf) if inf else None
         if base is None:
             return None
         size = base.width
@@ -240,10 +369,10 @@ def render(code):
         box = mask.point(lambda p: 255 if p > 40 else 0).getbbox() or (0, 0, size, size)
         box = (max(0, box[0] - PAD), max(0, box[1] - PAD), min(size, box[2] + PAD), min(size, box[3] + PAD))
         crop = out.crop(box)
-        f = MAPS / f"{code}_fog.png"
+        f = MAPS / f"{inf['image'].rsplit('/', 1)[-1]}_fog.png"
         crop.save(f)
         res = {"img": f"maps/{f.name}?v={int(key[1])}", "w": crop.width, "h": crop.height,
-               "x0": box[0], "y0": box[1], "size": size, "bounds": inf["bounds"]}
+               "x0": box[0], "y0": box[1], "size": size, "bounds": inf["bounds"], "floor": inf["floor"]}
         _render[code] = {"key": key, "out": res}
         return res
 
@@ -252,19 +381,33 @@ def annotate(state):
     """Adds the region maps to a Locked state and each placed entry's spot on its map (mx, my in
     pixels of the cropped map). A region without a readable map is left out. The map of the
     newest save's region is always there, with its quest items and collectibles (worlditems.py)
-    in state["world"]: {code, items: [{mx, my, cat, where, spot, dz, dist, dir}], error, pending}."""
+    in state["world"]: {code, items: [{mx, my, cat, where, spot, dz, dist, dir}], error, pending}.
+    In a region of stacked floors its map is the floor you stood on in the newest save, and only
+    the items on that floor (or in no floor volume) are placed."""
     import worlditems
 
     maps = {}
+    shown = {}  # code -> the floor shown, where it isn't the region's own floor
+    state["player"] = None
+    me = None
+    try:
+        me = player()
+        if me["code"] and stacked(me["code"]):
+            shown[me["code"]] = floor_for(me["code"], (me["x"], me["y"], me["z"]))
+    except (OSError, ValueError, KeyError) as ex:  # no save yet, or one mid-write
+        state["player_error"] = f"{type(ex).__name__}: {ex}"
 
     def get(code):
         if code not in maps:
             try:
-                maps[code] = render(code)
+                maps[code] = render(code, shown.get(code))
             except Exception as ex:  # keep the list working without the map
                 maps[code] = None
                 state["map_error"] = f"{type(ex).__name__}: {ex}"
         return maps[code]
+
+    def on_floor(code, r, pos):
+        return code not in shown or floor_at(code, *pos) in (None, r["floor"])
 
     def spot(r, x, y):
         u, v = uv(r["bounds"], x, y)
@@ -282,21 +425,18 @@ def annotate(state):
     r = get(w["code"]) if w["code"] else None
     if r:
         for it in w["items"]:
+            if not on_floor(w["code"], r, it["pos"]):
+                continue
             mx, my = spot(r, it["pos"][0], it["pos"][1])
             if 0 <= mx <= r["w"] and 0 <= my <= r["h"]:
                 items.append({"mx": mx, "my": my, **{k: it[k] for k in ("cat", "where", "spot", "dz", "dist", "dir")}})
     state["world"] = {"code": w["code"] if r else None, "items": items, "error": w["error"], "pending": w["pending"]}
     # where you stood in the newest save, and your own notes (markers.py)
-    state["player"] = None
-    try:
-        me = player()
-        r = get(me["code"]) if me["code"] else None
-        if r:
-            mx, my = spot(r, me["x"], me["y"])
-            if 0 <= mx <= r["w"] and 0 <= my <= r["h"]:
-                state["player"] = {"code": me["code"], "mx": mx, "my": my, "save": me["save"], "time": me["time"]}
-    except (OSError, ValueError, KeyError) as ex:  # no save yet, or one mid-write
-        state["player_error"] = f"{type(ex).__name__}: {ex}"
+    r = get(me["code"]) if me and me["code"] else None
+    if r:
+        mx, my = spot(r, me["x"], me["y"])
+        if 0 <= mx <= r["w"] and 0 <= my <= r["h"]:
+            state["player"] = {"code": me["code"], "mx": mx, "my": my, "save": me["save"], "time": me["time"]}
     import markers
 
     state["markers"] = []
