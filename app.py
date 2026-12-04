@@ -428,19 +428,25 @@ def reader_call(method, path, data=None):
         return None, None
 
 
-# Optional: the app starts the reader too. reader-start.txt (git-ignored, next to app.py) holds one
-# command line: the reader's launcher and its arguments (a leading ~ is the home folder; "#" lines are
-# comments). It runs when the watcher finds the game, and with --open, if the reader doesn't answer;
-# in its own console, minimized without taking focus. The reader keeps running after the game exits.
-# Never with --reader=URL (tests).
+# Optional: the app starts and stops the reader too. reader-start.txt (git-ignored, next to app.py)
+# holds one command line: the reader's launcher and its arguments (a leading ~ is the home folder;
+# "#" lines are comments). It runs when the watcher finds the game, and with --open, if the reader
+# doesn't answer; without any window (CREATE_NO_WINDOW: no console, no Windows Terminal), so the
+# reader has to log its errors itself. When the game exits (and when --open closes with the game not
+# running) the app sends the reader POST /quit; a reader with its own window answers 409 and keeps
+# running (Vatra, 2026-12-04). Never with --reader=URL (tests).
 READER_START = ROOT / "reader-start.txt"
 
 
-def start_reader(note=print):
+def reader_command():
     if any(a.startswith("--reader=") for a in sys.argv) or not READER_START.exists():
-        return
+        return ""
     lines = (s.strip() for s in READER_START.read_text(encoding="utf-8-sig").splitlines())
-    cmd = next((s for s in lines if s and not s.startswith("#")), "")
+    return next((s for s in lines if s and not s.startswith("#")), "")
+
+
+def start_reader(note=print):
+    cmd = reader_command()
     if not cmd:
         return
     if reader_call("GET", "/state")[0] is not None:
@@ -449,15 +455,22 @@ def start_reader(note=print):
     import subprocess
 
     exe, _, args = cmd[1:].partition('"') if cmd.startswith('"') else cmd.partition(" ")
-    si = subprocess.STARTUPINFO()
-    si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
-    si.wShowWindow = 7  # SW_SHOWMINNOACTIVE: minimized, focus stays with the game
     try:
         subprocess.Popen(["cmd.exe", "/c", str(Path(exe).expanduser()), *args.split()], cwd=str(ROOT),
-                         startupinfo=si, creationflags=subprocess.CREATE_NEW_CONSOLE)
+                         creationflags=subprocess.CREATE_NO_WINDOW)
         note(f"reader started: {cmd}")
     except OSError as e:
         note(f"reader not started ({cmd}): {type(e).__name__}: {e}")
+
+
+def stop_reader(note=print):
+    if not reader_command():
+        return
+    code, _body = reader_call("POST", "/quit")
+    if code == 200:
+        note("reader stopped")
+    elif code is not None:
+        note(f"reader left running (POST /quit: {code})")
 
 
 class Handler(SimpleHTTPRequestHandler):
@@ -749,6 +762,7 @@ def watch(exes=GAME_EXES, window=True):
                     srv.server_close()
                 note("game exited, server down")
                 srv = None
+                stop_reader(note)
         except Exception as e:
             note(f"error: {type(e).__name__}: {e}")
         time.sleep(5)
@@ -764,6 +778,8 @@ def main():
         start_reader()
         window_main(keep=True)
         srv.shutdown()
+        if not running_exes() & GAME_EXES:  # with the game running, the watcher stops it on exit
+            stop_reader()
         return
     if "--window" in sys.argv:
         window_main(keep="--keep" in sys.argv, selftest="--selftest" in sys.argv)

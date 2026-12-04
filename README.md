@@ -103,7 +103,9 @@ that program the view says it isn't running. `--reader=URL` points the app at an
 To start the reader along with the app, put its command line in `reader-start.txt` next to
 `app.py` (git-ignored), e.g. `~\tools\reader.bat`; a leading `~` is your home folder. When the
 watcher finds the game (or with `--open`) and the reader doesn't answer, the app runs that command
-in its own console, minimized without taking focus. The reader keeps running after the game exits.
+without any window (no console, no Windows Terminal), so the reader should log its own errors. When
+the game exits (or `--open` closes with the game not running), the app sends the reader
+`POST /quit`; a reader that has its own window can answer 409 and keep running.
 
 ### Save backups
 
