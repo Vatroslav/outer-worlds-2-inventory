@@ -247,12 +247,29 @@ def passes(req, ab):
     return have is not None and have >= int(m.group(2))
 
 
+_skill_checks = {}
+
+
+def skill_checks():
+    """The skill check table from the game files (game.skill_checks), read once per process; on a
+    layout this code doesn't know: {"error": ...} (the Level up view then says so)."""
+    if not _skill_checks:
+        import game  # the install is only needed here
+
+        try:
+            _skill_checks["value"] = {"tiers": game.skill_checks(), "difficulties": game.CHECK_DIFFICULTIES}
+        except (OSError, ValueError, struct.error) as ex:
+            _skill_checks["value"] = {"error": f"{type(ex).__name__}: {ex}"}
+    return _skill_checks["value"]
+
+
 def state():
     with _lock:
         data = _load()
     entries = [{k: e.get(k) for k in ("shot", "time", "reqs", "map", "pos", "save", "save_offset")} | {"placed": "map" in e}
                for e in data["entries"] if not e.get("removed")]
-    out = {"entries": entries, "error": _status["error"], "folders": _status["folders"]}
+    out = {"entries": entries, "error": _status["error"], "folders": _status["folders"],
+           "skill_checks": skill_checks()}
     try:
         ab = abilities()
         for e in entries:

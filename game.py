@@ -159,6 +159,64 @@ def bulk_bytes(game_path):
     return None if i is None else s.read_chunk(i)
 
 
+SKILL_TIERS = ("One", "Two", "Three", "Four", "Five")
+CHECK_DIFFICULTIES = ("Cosmetic", "Easy", "Medium", "Hard", "Extreme")
+
+
+@disk_cache
+def skill_checks():
+    """The skill value a check asks for: {tier: [Cosmetic, Easy, Medium, Hard, Extreme]}.
+
+    A check in the game files (a conversation's RequiredSkill, an interactable's SkillRequirement)
+    stores a difficulty (ESkillDifficultyRange), not a number; the number comes from this table by
+    the tier of the place (IndianaWorldSettings.SkillDifficultyTier, POIVolume / PointOfInterest
+    overrides). Source: /Game/Blueprints/Stats/Globals/StatGlobals, IndianaStatGlobals
+    .SkillChecksByTier = TMap<ESkillDifficultyTier, FSkillCheck>, FSkillCheck = int MinSkill[5].
+    Read by hand, layout checked on patch 2.1.0: property header fragments (only property 0), map
+    (u32 removed = 0, u32 count = 5), each entry an FName key "ESkillDifficultyTier::X" (u32 name,
+    u32 number) and the struct (u16 header 0x0B00 = 5 values, last; 5 x i32), then 4 zero bytes.
+    MinSkill index = ESkillDifficultyRange order (assumed: the values rise in that order in every
+    tier; tier One matches all 23 checks Vatra met in the first area at levels 4-8). Terminals and
+    locks use their own formulas (OwFormulas_BP, not decoded) and can ask more.
+    """
+    raw = package_bytes("/Game/Blueprints/Stats/Globals/StatGlobals")
+    if raw is None:
+        raise ValueError("StatGlobals not in the install")
+    z = ZenPackage(raw)
+    d = z.export_data(z.exports[0])
+    q, idx, present = 0, 0, []
+    while True:
+        (h,) = struct.unpack_from("<H", d, q)
+        q += 2
+        if h & 0x80:
+            raise ValueError("StatGlobals: unexpected zero mask")
+        idx += h & 0x7F
+        present += range(idx, idx + (h >> 9))
+        idx += h >> 9
+        if h & 0x100:
+            break
+    if present != [0]:
+        raise ValueError(f"StatGlobals: properties {present}, expected only SkillChecksByTier")
+    removed, count = struct.unpack_from("<II", d, q)
+    q += 8
+    if removed or count != len(SKILL_TIERS):
+        raise ValueError(f"StatGlobals: map removed={removed} count={count}")
+    out = {}
+    for _ in range(count):
+        ni, _num = struct.unpack_from("<II", d, q)
+        q += 8
+        name = z.names[ni] if ni < len(z.names) else ""
+        (h,) = struct.unpack_from("<H", d, q)
+        q += 2
+        if not name.startswith("ESkillDifficultyTier::") or h != 0x0B00:
+            raise ValueError(f"StatGlobals: entry {name!r} header {h:#x}")
+        out[name.split("::", 1)[1]] = list(struct.unpack_from("<5i", d, q))
+        q += 20
+    if q != len(d) - 4 or d[-4:] != bytes(4) or sorted(out) != sorted(SKILL_TIERS):
+        raise ValueError(f"StatGlobals: read ends at {q} of {len(d)}, tiers {sorted(out)}")
+    return {t: out[t] for t in SKILL_TIERS}
+
+
 # --- text -------------------------------------------------------------------------------
 
 _TEXT_REC = re.compile(rb"(?=(.{4})\x00\x09\1(.{4}))", re.S)

@@ -6,7 +6,7 @@ styled with tiles, icons and fonts extracted from the game install. Views, in th
 2026-12-04, your position, your own notes, Locked spots, map items),
 Locked, Inventory, Read (was "Read aloud"; the view id stays `reader`), Level up (added 2026-12-04,
 Vatra's "Level up savjeti"; the advice in `PLAN`/`LATER`/`PERKS` in `index.html` follows the gaming notes,
-update both together). Python, no build step. Named QUACK on 2026-12-02 (Vatra's pick); before that
+update both together; at the bottom the skill check table read from the install, `game.skill_checks`). Python, no build step. Named QUACK on 2026-12-02 (Vatra's pick); before that
 "TOW2 Inventory", repo and folder `outer-worlds-2-inventory`, Startup shortcut
 `TOW2 Inventory.lnk` (now `QUACK.lnk`, start in this folder). The taskbar ID and the localStorage
 keys keep the old names on purpose: renaming them breaks pins and saved filters. Changing the

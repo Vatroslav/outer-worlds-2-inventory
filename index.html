@@ -127,6 +127,13 @@ body.no-inv #invControls, body.no-inv #detail { display: none; }
 .lv.done .what { color: #5fe07a; }
 .lv.later .what { color: #8ea3bb; }
 .lv .what .pts.ok { color: #5fe07a; }
+table.sc { border-collapse: collapse; margin: 4px 4px 10px; font-family: "TwCenCond"; font-size: 21px; }
+table.sc th, table.sc td { padding: 4px 12px; text-align: center; border-bottom: 1px solid rgba(61, 94, 134, .3); }
+table.sc th { color: var(--dim); font-size: 16px; font-weight: normal; letter-spacing: .5px; }
+table.sc td { color: var(--gold); }
+table.sc th:first-child, table.sc td:first-child { text-align: left; color: var(--text); }
+table.sc th:first-child { color: var(--dim); }
+section > p.hint { font-size: 15px; margin: 4px 4px 0; }
 .lk { display: flex; gap: 12px; align-items: center; padding: 8px 4px; border-bottom: 1px solid rgba(61, 94, 134, .3); }
 .lk img.shot { flex: 0 0 auto; width: 200px; height: auto; border: 1px solid var(--line); border-radius: 2px; cursor: zoom-in; background: #000; }
 .lk { flex-wrap: wrap; }
@@ -807,8 +814,25 @@ function renderLevelUp() {
   for (const l of LATER) {
     html += row("&middot;", " later", `${esc(l.skill)} ${have(l.skill)}`, esc(l.why));
   }
-  html += `</section>` + perksHtml(ab, have, row);
+  html += `</section>` + perksHtml(ab, have, row) + skillChecksHtml(locked.skill_checks);
   $("main").innerHTML = html;
+}
+
+// Skill checks: the number a check asks for, by its difficulty and the tier of the place (game files,
+// game.skill_checks). Which tier a place has isn't shown: how the game picks it isn't decoded yet.
+function skillChecksHtml(sc) {
+  let html = `<section><h2>Skill checks <small>the number a check asks for &middot; from the game files</small></h2>` +
+    `<div class="divider"></div>`;
+  if (!sc || sc.error) return html + `<p class="hint">Not read${sc && sc.error ? ": " + esc(sc.error) : ""}</p></section>`;
+  const tiers = Object.keys(sc.tiers);
+  html += `<table class="sc"><tr><th>Check difficulty</th>${tiers.map((t, i) => `<th>Tier ${i + 1}</th>`).join("")}</tr>`;
+  sc.difficulties.forEach((d, i) => {
+    html += `<tr><td>${esc(d)}</td>${tiers.map((t) => `<td>${+sc.tiers[t][i]}</td>`).join("")}</tr>`;
+  });
+  return html + `</table><p class="hint">A check in the game files has a difficulty, not a number; the number comes ` +
+    `from the tier of the place you're in. This is for options in conversations with people. Everything you met in ` +
+    `the first area so far fits tier 1. Terminals and locks work out their own number and can ask more: a terminal ` +
+    `option the game files mark Easy or Medium asked Hack 4 at level 9.</p></section>`;
 }
 
 // Perks: what you have, when the next perk point comes, the PERKS order with what each still needs.
