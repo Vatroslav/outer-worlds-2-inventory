@@ -18,12 +18,16 @@ so it looks like the game.
   blue; mods on their orange grid tile). This needs the mappings file, see below. Items that are
   new or whose count changed glow briefly.
 - Category filters and search; the window remembers its position and size.
-- Views in this order: **Map**, **Locked**, **Inventory**, **Read**.
+- Views in this order: **Map**, **Locked**, **Inventory**, **Read**, **Level up**.
 - **Map** view: the region map with where you last saved, your own notes, the Locked spots and the
   quest items and collectibles still lying around (see below).
 - **Locked** view: locks and checks you can't pass yet, picked up from your Steam screenshots (see
   below).
 - **Read** view: play and pause for a separate read-aloud program (see below).
+- **Level up** view: the order for your next skill points, from your level and skills in the newest
+  save (a skill can't go above your level): the planned skills up to their goal, then the fewest
+  points that open the most checks in Locked, then the skills that wait. The plan and its reasons
+  are the `PLAN` and `LATER` lists in `index.html`.
 - **Save backups**: every save the game writes is copied into `save-backups/` (see below).
 
 It only reads files. Saves and the game install are never changed, and nothing is injected into

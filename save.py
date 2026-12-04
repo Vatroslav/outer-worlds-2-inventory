@@ -41,6 +41,12 @@ Container and Player.dat basics are also documented in swallace17/tow2-save-brid
   consumables and companions are not in the save (the game adds them at runtime).
 - Traits: `/Game/Blueprints/Traits/<Name>Trait` paths in Player.dat (Brilliant, Witty, Sickly on
   the saves checked, the three the player picked).
+- Player level: not in SaveGame.dat but in `Metadata.dat` next to it (the load menu's data):
+  `[u32 5]["GMHF"]...` then at byte 29 `[u32 len][slot name]` (the save folder's name),
+  `[u32 ?][u32 len][character name][u32 level]`. Checked 2026-12-04 on all 377 save copies: 1 on
+  the first save, 6 at the respec of 2026-12-02, 8 on 2026-12-04 (the level the player gave from
+  the game that day), never lower than an earlier save. The level-ups 6 -> 7 and 7 -> 8 each added
+  4 points to the skills; up to level 5 it was 2 per level-up (why it changed: not checked).
 
 Usage:
   python save.py            # inventory of the newest save
@@ -59,6 +65,31 @@ SAVES = Path.home() / "Saved Games" / "TheOuterWorlds2"
 
 def latest_save():
     return max(SAVES.glob("*/SaveGame.dat"), key=os.path.getmtime)
+
+
+def _fstring(b, i):
+    """(text, offset after it) of an Unreal FString at i: [i32 len incl. NUL], negative = UTF-16."""
+    (n,) = struct.unpack_from("<i", b, i)
+    if n >= 0:
+        if not 0 < n <= 256:
+            raise ValueError(f"string length {n} at {i}")
+        return b[i + 4 : i + 3 + n].decode("ascii"), i + 4 + n
+    if n < -256:
+        raise ValueError(f"string length {n} at {i}")
+    return b[i + 4 : i + 2 - 2 * n].decode("utf-16-le"), i + 4 - 2 * n
+
+
+def player_level(save_dir):
+    """Player level from `Metadata.dat` in a save folder (see the docstring above)."""
+    b = (Path(save_dir) / "Metadata.dat").read_bytes()
+    if b[4:8] != b"GMHF":
+        raise ValueError("Metadata.dat: no GMHF header")
+    _slot, i = _fstring(b, 29)
+    _name, i = _fstring(b, i + 4)
+    (lvl,) = struct.unpack_from("<I", b, i)
+    if not 1 <= lvl <= 100:
+        raise ValueError(f"Metadata.dat: level {lvl}")
+    return lvl
 
 
 def load(path):
@@ -94,14 +125,9 @@ def map_code(p):
     return m.group(1).decode() if m else None
 
 
-def region(d):
-    """Map code of a whole save: map_code(Player.dat), else the persistent level named in
-    LevelRefs.dat without its _P. The autosave after a fast travel has no area music data
-    (2026-12-02: 8 of 90 saves, all autosaves, with valid positions); where both exist they agree
-    except on 2 intro-ship saves (music 0502_PlayerShip, level 0501_PS_Intro_P)."""
-    code = map_code(player(d))
-    if code:
-        return code
+def level(d):
+    """The persistent level a save is in, named in LevelRefs.dat, without its _P (e.g. 0201_PI),
+    or None."""
     e = entries(d)
     if "LevelRefs.dat" in e:
         st, sz = e["LevelRefs.dat"]
@@ -109,6 +135,16 @@ def region(d):
         if m:
             return m.group(1).decode()
     return None
+
+
+def region(d):
+    """Map code of a whole save: the persistent level (level()), else map_code(Player.dat). Every
+    persistent level imports exactly one MapInformation, the map the game shows there
+    (worldmap.map_package). The area music can belong to the place around a level: on 2026-12-04,
+    of 374 backed-up saves all had LevelRefs.dat with one level; level and music agreed on 350,
+    20 autosaves after a fast travel had no music, and they differed on 3 saves in a level of its
+    own inside a region (music of the region) and 1 intro-ship save (music of the player ship)."""
+    return level(d) or map_code(player(d))
 
 
 def _records(p):

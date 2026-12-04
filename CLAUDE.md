@@ -3,7 +3,9 @@
 Windows companion app: local server + pywebview window showing the inventory from the newest save,
 styled with tiles, icons and fonts extracted from the game install. Views, in this order since
 2026-12-03 (Vatra's pick): Map (region map, your position, your own notes, Locked spots, map items),
-Locked, Inventory, Read (was "Read aloud"; the view id stays `reader`). Python, no build step. Named QUACK on 2026-12-02 (Vatra's pick); before that
+Locked, Inventory, Read (was "Read aloud"; the view id stays `reader`), Level up (added 2026-12-04,
+Vatra's "Level up savjeti"; the advice in `PLAN`/`LATER` in `index.html` follows the gaming notes,
+update both together). Python, no build step. Named QUACK on 2026-12-02 (Vatra's pick); before that
 "TOW2 Inventory", repo and folder `outer-worlds-2-inventory`, Startup shortcut
 `TOW2 Inventory.lnk` (now `QUACK.lnk`, start in this folder). The taskbar ID and the localStorage
 keys keep the old names on purpose: renaming them breaks pins and saved filters. Changing the

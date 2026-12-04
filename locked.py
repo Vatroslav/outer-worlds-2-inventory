@@ -35,6 +35,7 @@ Usage:
 import json
 import os
 import re
+import struct
 import subprocess
 import sys
 import threading
@@ -145,10 +146,11 @@ def place(t, f=None):
     f = f or pick_save(t)
     if f is None:
         return {"map": None, "save": None}
-    p = ts.player(ts.load(f))
+    d = ts.load(f)
+    p = ts.player(d)
     mt = f.stat().st_mtime
     return {
-        "map": ts.map_code(p),
+        "map": ts.region(d),
         "pos": [round(v / 100, 1) for v in ts.position(p)],  # metres
         "save": f.parent.name,
         "save_offset": round(mt - t),  # s from the screenshot to the save
@@ -209,12 +211,18 @@ _abilities = {"key": None, "value": None}
 
 
 def abilities():
-    """Skills and traits in the newest save: {"save", "skills", "traits"}, cached per save file."""
+    """Skills, traits and player level in the newest save: {"save", "skills", "traits", "level"},
+    cached per save file. level is None when Metadata.dat can't be read (the Level up view then
+    says so)."""
     f = ts.latest_save()
     key = (str(f), f.stat().st_mtime)
     if _abilities["key"] != key:
         p = ts.player(ts.load(f))
-        _abilities["value"] = {"save": f.parent.name, "skills": ts.skills(p), "traits": ts.traits(p)}
+        try:
+            lvl = ts.player_level(f.parent)
+        except (OSError, ValueError, struct.error):
+            lvl = None
+        _abilities["value"] = {"save": f.parent.name, "skills": ts.skills(p), "traits": ts.traits(p), "level": lvl}
         _abilities["key"] = key
     return _abilities["value"]
 

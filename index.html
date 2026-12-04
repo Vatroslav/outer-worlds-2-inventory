@@ -96,7 +96,8 @@ section h2 small { font-family: "TwCen"; font-size: 14px; color: var(--dim); let
 nav.views { display: flex; flex-wrap: wrap; gap: 2px 24px; align-items: baseline; }
 nav.views a { white-space: nowrap; }
 nav.views a {
-  font-family: "OBSTOW", serif; font-size: 26px; letter-spacing: 3px; color: #6f8fb3; cursor: pointer;
+  /* 24px (was 26) so five views fit one line in the portrait window (864 CSS px, 2026-12-04) */
+  font-family: "OBSTOW", serif; font-size: 24px; letter-spacing: 3px; color: #6f8fb3; cursor: pointer;
   user-select: none; padding-bottom: 3px; border-bottom: 2px solid transparent;
 }
 nav.views a:hover { color: #b9cde3; }
@@ -117,6 +118,14 @@ body.no-inv #invControls, body.no-inv #detail { display: none; }
 .reader .vol span { min-width: 34px; color: var(--text); }
 .reader .text { margin-top: 18px; font-size: 19px; line-height: 1.4; color: #dfe8f2; white-space: pre-line; }
 .hint { color: var(--dim); }
+.lv { display: flex; gap: 12px; align-items: baseline; padding: 8px 4px; border-bottom: 1px solid rgba(61, 94, 134, .3); }
+.lv .n { flex: 0 0 26px; font-family: "TwCenCond"; font-size: 22px; color: var(--gold); text-align: right; }
+.lv .what { font-family: "TwCenCond"; font-size: 22px; letter-spacing: .5px; }
+.lv .what .to { color: var(--gold); }
+.lv .what .pts { font-size: 17px; color: var(--dim); margin-left: 6px; }
+.lv .why { color: #c4d2e1; font-size: 15px; margin-top: 2px; }
+.lv.done .what { color: #5fe07a; }
+.lv.later .what { color: #8ea3bb; }
 .lk { display: flex; gap: 12px; align-items: center; padding: 8px 4px; border-bottom: 1px solid rgba(61, 94, 134, .3); }
 .lk img.shot { flex: 0 0 auto; width: 200px; height: auto; border: 1px solid var(--line); border-radius: 2px; cursor: zoom-in; background: #000; }
 .lk { flex-wrap: wrap; }
@@ -223,7 +232,7 @@ a.go:hover { color: #fff; }
 <body>
 <header>
   <div class="top">
-    <nav class="views"><a data-view="map">MAP</a><a data-view="locked">LOCKED<span id="lockedCount"></span></a><a data-view="inventory">INVENTORY</a><a data-view="reader">READ</a></nav>
+    <nav class="views"><a data-view="map">MAP</a><a data-view="locked">LOCKED<span id="lockedCount"></span></a><a data-view="inventory">INVENTORY</a><a data-view="reader">READ</a><a data-view="levelup">LEVEL UP</a></nav>
     <div class="bits" title="Bits"><img id="bitsIcon" alt=""><span id="bits">-</span></div>
   </div>
   <div class="status"><div class="dot" id="dot"></div><span id="saved">connecting...</span></div>
@@ -338,8 +347,8 @@ function showSaved() {
   $("saved").textContent = `Last save ${ago(mtime)} (${state.saved.slice(11)})${reading}`;
 }
 
-// --- views: Map / Locked / Inventory / Read --------------------------------------------------
-const VIEWS = ["map", "locked", "inventory", "reader"];
+// --- views: Map / Locked / Inventory / Read / Level up ---------------------------------------
+const VIEWS = ["map", "locked", "inventory", "reader", "levelup"];
 let view = VIEWS.includes(localStorage.getItem("tow2inv.view")) ? localStorage.getItem("tow2inv.view") : "map";
 let locked = null, lockedJson = "";
 const skillOf = (r) => r.startsWith("Trait:") ? "Traits" : r.replace(/\s+\d+$/, "");
@@ -354,6 +363,7 @@ function show() {
   if (view === "map") renderMap();
   else if (view === "locked") renderLocked();
   else if (view === "reader") { renderReader(); pollReader(false); }
+  else if (view === "levelup") renderLevelUp();
   else if (state) render();
   else $("main").innerHTML = "";
 }
@@ -646,10 +656,103 @@ async function pollLocked(again = true) {
       $("lockedCount").textContent = locked.entries.length || "";
       if (view === "locked") renderLocked();
       else if (view === "map") renderMap();
+      else if (view === "levelup") renderLevelUp();
       showSaved();
     }
   } catch (e) { /* the inventory poll shows the connection state */ }
   if (again) setTimeout(pollLocked, 3000);
+}
+
+// --- Level up: the order for your next skill points --------------------------------------------
+// The advice is from the gaming notes (igre/the-outer-worlds-2.md, section on Guns, Speech,
+// Observation and Leadership, 2026-12-03). A skill can't go above your level (Vatra, from the game,
+// 2026-12-04). Order: the PLAN skills up to their goal, then the cheapest points that open checks
+// in Locked (most entries per point first), then LATER. Skills, traits and level come from the
+// newest save (/locked "abilities"); gear and companion bonuses aren't in the save.
+const PLAN = [
+  { skill: "Speech", goal: "level", why: "Main skill. A dialogue check passes when Speech is at its number or above, no dice. " +
+    "Space Ranger adds 2.5 % damage per point." },
+  { skill: "Observation", goal: 8, why: "Shows hidden things, traps and dialogue options up to its value. " +
+    "+15 % weak-spot damage per point." },
+];
+const LATER = [
+  { skill: "Guns", why: "+10 % ranged damage per point, no thresholds. Raise it when fights get hard." },
+  { skill: "Leadership", why: "Stays at 2 unless you go for Negotiator (Speech 9 and Leadership 9). " +
+    "Per point: companions +8 % damage, +4 % health." },
+];
+const normSkill = (s) => s.toLowerCase().replace(/[^a-z]/g, "");  // "Science!" in the game, Science in the save
+const shownSkill = (k, names) => (k === "science" ? "Science!" : names.find((n) => normSkill(n) === k) || k);
+
+// Steps from the save's skills: [{skill, from, to, why}], cap = the highest a skill may reach.
+function levelSteps(ab, entries, cap) {
+  const names = Object.keys(ab.skills);
+  const sim = Object.fromEntries(names.map((n) => [normSkill(n), ab.skills[n]]));
+  // Locked entries not open now, as their skill requirements ("Trait: ..." can't be bought with points)
+  let todo = entries.filter((e) => !(e.open && e.open.length)).map((e) => e.reqs.map((r) => {
+    const m = !r.startsWith("Trait:") && r.match(/^(.*?)\s+(\d+)$/);
+    return m && { k: normSkill(m[1]), n: +m[2] };
+  }).filter((q) => q && q.k in sim)).filter((rs) => rs.length);
+  const steps = [];
+  const raise = (k, to, why) => {
+    steps.push({ skill: shownSkill(k, names), from: sim[k], to, why });
+    sim[k] = to;
+    todo = todo.filter((rs) => !rs.some((q) => sim[q.k] >= q.n));
+  };
+  for (const p of PLAN) {
+    const k = normSkill(p.skill), goal = p.goal === "level" ? cap : Math.min(p.goal, cap);
+    if (sim[k] < goal) raise(k, goal, p.why);
+  }
+  for (;;) {
+    let best = null;
+    for (const rs of todo) for (const q of rs) {
+      if (q.n > cap || q.n <= sim[q.k]) continue;
+      const opens = todo.filter((xs) => xs.some((x) => x.k === q.k && x.n <= q.n)).length;
+      const cost = q.n - sim[q.k], score = opens / cost;
+      if (!best || score > best.score || (score === best.score && cost < best.cost)) best = { q, opens, cost, score };
+    }
+    if (!best) break;
+    raise(best.q.k, best.q.n, `Opens ${best.opens} in Locked.`);
+  }
+  return steps;
+}
+
+function renderLevelUp() {
+  if (!locked) { $("main").innerHTML = `<p class="hint">Loading...</p>`; return; }
+  const ab = locked.abilities;
+  if (!ab) {
+    $("main").innerHTML = `<p class="hint">Skills not read from the save${locked.abilities_error ? ": " + esc(locked.abilities_error) : ""}</p>`;
+    return;
+  }
+  const cap = ab.level || 20;
+  const names = Object.keys(ab.skills);
+  const have = (s) => ab.skills[names.find((n) => normSkill(n) === normSkill(s))] || 0;
+  const steps = levelSteps(ab, locked.entries, cap);
+  const row = (n, cls, what, why) => `<div class="lv${cls}"><div class="n">${n}</div><div><div class="what">${what}</div>` +
+    (why ? `<div class="why">${why}</div>` : "") + `</div></div>`;
+  let html = `<section><h2>Level ${ab.level || "?"} <small>` +
+    (ab.level ? `a skill goes up to your level (${ab.level}) &middot; from ${esc(ab.save)}` : `level not read from ${esc(ab.save)}`) +
+    `</small></h2><div class="divider"></div>`;
+  let i = 0;
+  for (const p of PLAN) {
+    const st = steps.find((s) => normSkill(s.skill) === normSkill(p.skill));
+    if (st) continue;  // listed below with the other steps
+    const goal = p.goal === "level" ? cap : p.goal;
+    const note = p.goal === "level" ? "at your level: the first point of every level-up goes here"
+      : have(p.skill) >= goal ? `goal ${goal} reached` : `goal ${goal}, your level allows ${cap}`;
+    html += row("&#10003;", " done", `${esc(p.skill)} ${have(p.skill)} <span class="pts">${note}</span>`, esc(p.why));
+  }
+  for (const s of steps) {
+    i += 1;
+    const pts = s.to - s.from;
+    html += row(i, "", `${esc(s.skill)} ${s.from} <span class="to">&rarr; ${s.to}</span><span class="pts">+${pts} point${pts > 1 ? "s" : ""}</span>`, esc(s.why));
+  }
+  if (!steps.some((s) => s.why.startsWith("Opens"))) {
+    html += `<p class="hint">Nothing in Locked that more points would open now${ab.level ? ` (up to level ${ab.level})` : ""}.</p>`;
+  }
+  for (const l of LATER) {
+    html += row("&middot;", " later", `${esc(l.skill)} ${have(l.skill)}`, esc(l.why));
+  }
+  $("main").innerHTML = html + `</section>`;
 }
 
 // --- Read aloud: play / pause for the separate reader -------------------------------------
