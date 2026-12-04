@@ -437,16 +437,28 @@ def hidden(lvl):
 
 def destroyed(lvl):
     """GUIDs of actors removed from the world (a picked-up collectible): the level state ends
-    with [u32 n][n x 16-byte GUID][8 zero bytes]. Checked 2026-12-02 on two collectibles: their
-    record went away and their GUID showed up here in the save where the item entered the
-    inventory."""
-    end = len(lvl) - 8
-    if end < 4 or lvl[end:] != bytes(8):
+    with [u32 n][n x 16-byte GUID][u32 m][m x 16-byte GUID][u32 0], and the first list is the one.
+    Checked 2026-12-02 on two collectibles: their record went away and their GUID showed up in the
+    first list in the save where the item entered the inventory.
+    The second list is mostly empty, so the tail used to be read as 8 zero bytes. Across the 656
+    save backups (2026-12-04) it was not empty in 2 saves before (4 GUIDs on 0201_PI on 2026-12-02 16:12,
+    one save on 0203_Vox) and in every save on 0201_PI since the autosave of 2026-12-04 23:27 (one
+    GUID); there the old reading found no list at all, and every picked-up collectible came back on
+    the map. On those 2415 level states the new reading gives the old result wherever the old one
+    found a list. The one GUID still has a record in the level state (state byte 0), so the second
+    list isn't removed actors; what it holds isn't known, and it isn't used."""
+    u32 = lambda q: struct.unpack_from("<I", lvl, q)[0]  # noqa: E731
+    end = len(lvl) - 4
+    if end < 8 or u32(end) != 0:
         return set()
-    for n in range(0, min(100000, (end - 4) // 16 + 1)):
-        q = end - 16 * n - 4
-        if struct.unpack_from("<I", lvl, q)[0] == n:
-            return {lvl[q + 4 + 16 * i : q + 20 + 16 * i] for i in range(n)}
+    for m in range(0, min(100000, (end - 4) // 16 + 1)):
+        q2 = end - 16 * m - 4
+        if u32(q2) != m:
+            continue
+        for n in range(0, min(100000, (q2 - 4) // 16 + 1)):
+            q = q2 - 16 * n - 4
+            if u32(q) == n:
+                return {lvl[q + 4 + 16 * i : q + 20 + 16 * i] for i in range(n)}
     return set()
 
 
