@@ -57,6 +57,7 @@ Container and Player.dat basics are also documented in swallace17/tow2-save-brid
   Internal names can differ from the game's: TwoBirdsOneBullet is Trick Shot and APRounds is
   Penetrating Shots (their packages hold those names' text ids). Reward perks (Perks/Reward/) are
   left out.
+- Equipped weapons, armor, helmet and accessory: one record of entry indices, see equipped().
 
 Usage:
   python save.py            # inventory of the newest save
@@ -334,6 +335,40 @@ def perks(p):
     if t < 0:
         raise ValueError("perks: no traits in Player.dat")
     return [m.group(1).decode() for m in PERK.finditer(p, 0, t)]
+
+
+# gear slots (second list of the equipment record): only these were filled on the saves checked
+GEAR_SLOTS = {0: "Armor", 1: "Helmet", 5: "Accessory"}
+
+
+def equipped(p):
+    """{inventory entry index: slot name} of what the player has equipped ("Weapon 1".."Weapon 4",
+    "Armor", "Helmet", "Accessory"); the index is the position in the list inventory() returns.
+
+    One CSHF record of Player.dat (payload `01 02 16`) holds `[3 x u32 ?][u32 4][4 x i32 weapon
+    slots][u32 12][12 x i32 gear slots]`, -1 = empty (the locked 4th weapon slot). Checked
+    2026-12-05: exactly one such record on all 734 save copies, every index inside the inventory;
+    the weapon slots always pointed to Weapon_ items, gear slot 0 to armor, 1 to a helmet, 5 to an
+    accessory, no other gear slot was used. On the newest save the three weapon slots were the
+    weapons in slots 1, 2 and 3 of the game's equipment screen (Vatra's screenshot, 2026-12-05),
+    and over the day's saves the slots changed when he swapped a shotgun, a rifle and the armor.
+    The first three numbers vary (0-2, sometimes -1); what they mean was not checked."""
+    hits = []
+    for a, ln in _records(p):
+        if p[a : a + 2] == b"\x01\x02" and ln >= 87:
+            if struct.unpack_from("<I", p, a + 15)[0] == 4 and struct.unpack_from("<I", p, a + 35)[0] == 12:
+                hits.append(a)
+    if len(hits) != 1:
+        raise ValueError(f"equipment record: {len(hits)} candidates")
+    a = hits[0]
+    out = {}
+    for k, i in enumerate(struct.unpack_from("<4i", p, a + 19)):
+        if i >= 0:
+            out[i] = f"Weapon {k + 1}"
+    for k, i in enumerate(struct.unpack_from("<12i", p, a + 39)):
+        if i >= 0:
+            out[i] = GEAR_SLOTS.get(k, f"Gear slot {k + 1}")
+    return out
 
 
 EQUIP = re.compile(r"/(?:WEAP|Armor)/")

@@ -11,7 +11,7 @@
 @font-face { font-family: "TwCenCond"; src: url("fonts/TwCenMT_CondensedBold.ttf"); }
 :root {
   --bg0: #070c16; --bg1: #0d1828; --line: #3d5e86; --text: #dfe8f2; --dim: #8ea3bb;
-  --gold: #e6c36a; --tile: 118px;
+  --gold: #e6c36a; --up: #7fd88a; --tile: 118px;
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; }
@@ -90,6 +90,20 @@ section h2 small { font-family: "TwCen"; font-size: 14px; color: var(--dim); let
 .detail .hint { color: var(--dim); align-self: center; }
 /* weapon DPS and armor rating (stats.py): under the tile name and in the detail */
 .item .stat { font-family: "TwCenCond"; font-size: 15px; color: var(--gold); letter-spacing: .5px; }
+/* equipped (save.equipped) and higher DPS than the equipped weapon of the same kind */
+.tile .eqframe { position: absolute; inset: 0; pointer-events: none; display: none;
+  mask: url("ui/GridItem_OuterFrame_Active.png") center / 100% 100% no-repeat luminance; }
+.item.eq .eqframe { display: block; background: var(--gold); }
+.item.up .eqframe { display: block; background: var(--up); }
+.tile .tag { position: absolute; left: 50%; top: -7px; transform: translateX(-50%); white-space: nowrap; z-index: 2;
+  font-family: "TwCenCond"; font-size: 13px; letter-spacing: 1px; text-transform: uppercase; padding: 0 6px;
+  border-radius: 2px; color: #10161f; pointer-events: none; }
+.item.eq .tag { background: var(--gold); }
+.item.up .tag { background: var(--up); }
+.item.up .stat { color: var(--up); }
+.detail .eqline { font-family: "TwCenCond"; text-transform: uppercase; letter-spacing: 1px; font-size: 15px; margin-top: 2px; }
+.detail .eqline.eq { color: var(--gold); }
+.detail .eqline.up { color: var(--up); }
 h4.kind { font-family: "TwCenCond"; font-weight: normal; text-transform: uppercase; letter-spacing: 1px; color: var(--dim); font-size: 16px; margin: 10px 2px 4px; }
 h4.kind small { font-family: "TwCen"; letter-spacing: 0; margin-left: 4px; }
 .detail .stats { margin-top: 6px; font-size: 16px; color: #c4d2e1; line-height: 1.3; }
@@ -296,19 +310,45 @@ function renderFilters() {
 // value a tab is sorted by: weapon DPS, armor rating; -1 for everything else (name order)
 const statOf = (it) => (it.weapon && it.weapon.dps) || (it.armor && it.armor.rating) || -1;
 
-function tileStat(it) {
-  if (it.weapon && it.weapon.dps) return `DPS ${Math.round(it.weapon.dps)}`;
+// weapon kinds in Vatra's order (2026-12-05), every other kind after them in name order
+const KIND_ORDER = ["Pistol", "Shotgun", "Marksman Rifle", "Sniper Rifle"];
+const kindRank = (g) => { const i = KIND_ORDER.indexOf(g); return i < 0 ? KIND_ORDER.length : i; };
+
+// DPS of the equipped weapon of each kind; with two of one kind equipped, the weaker one (the one
+// a better weapon would replace). Kinds with nothing equipped get no comparison.
+function equippedDps() {
+  const m = new Map();
+  for (const it of state.items) {
+    if (!it.equipped || !it.weapon || !it.weapon.dps) continue;
+    const cur = m.get(it.weapon.label);
+    if (!cur || it.weapon.dps < cur.dps) m.set(it.weapon.label, { dps: it.weapon.dps, name: it.name });
+  }
+  return m;
+}
+
+// how much more DPS an unequipped weapon has than the equipped one of its kind, else 0
+function upBy(it, eq) {
+  if (it.equipped || !it.weapon || !it.weapon.dps || !eq.has(it.weapon.label)) return 0;
+  const d = Math.round(it.weapon.dps) - Math.round(eq.get(it.weapon.label).dps);
+  return d > 0 ? d : 0;
+}
+
+function tileStat(it, up) {
+  if (it.weapon && it.weapon.dps) return `DPS ${Math.round(it.weapon.dps)}` + (up ? ` &#9650; +${up}` : "");
   if (it.armor && it.armor.rating != null) return `Armor ${Math.round(it.armor.rating)}`;
   return "";
 }
 
-function tileHtml(it, changed) {
+function tileHtml(it, changed, eq) {
   const k = key(it);
   const overlay = it.mod ? '<div class="modgrid"></div>'
     : it.rarity && it.rarity !== "common" ? `<div class="q ${esc(it.rarity)}"></div>` : "";
-  const st = tileStat(it);
-  return `<div class="item ${it.mod ? "mod" : ""} ${selected === k ? "sel" : ""} ${changed.has(k) ? "changed" : ""}" data-key="${esc(k)}">` +
-    `<div class="tile"><div class="glow"></div>${overlay}` +
+  const up = upBy(it, eq);
+  const st = tileStat(it, up);
+  const mark = it.equipped ? "eq" : up ? "up" : "";
+  const tag = it.equipped ? `<div class="tag">Equipped</div>` : up ? `<div class="tag">&#9650; Higher DPS</div>` : "";
+  return `<div class="item ${it.mod ? "mod" : ""} ${mark} ${selected === k ? "sel" : ""} ${changed.has(k) ? "changed" : ""}" data-key="${esc(k)}">` +
+    `<div class="tile"><div class="glow"></div>${overlay}<div class="eqframe"></div>${tag}` +
     `<img class="icon" src="${esc(it.icon)}" alt="">${it.count > 1 ? `<div class="count">${it.count}</div>` : ""}` +
     `<div class="frame"></div></div><div class="name">${esc(it.name)}</div>` +
     (st ? `<div class="stat">${st}</div>` : "") + `</div>`;
@@ -353,17 +393,18 @@ function render(changed = new Set()) {
     const total = items.reduce((s, it) => s + it.count, 0);
     html += `<section><h2>${esc(tab)} <small>${items.length} ${items.length === 1 ? "stack" : "stacks"}` +
       (total !== items.length ? `, ${total} pcs` : "") + `</small></h2><div class="divider"></div>`;
-    // weapons by kind (pistol, shotgun, ...), kinds in name order, highest DPS first within a kind
+    // weapons by kind in KIND_ORDER, highest DPS first within a kind
+    const eq = equippedDps();
     const groups = new Map();
     for (const it of items) {
       const g = tab === "Weapons" && it.weapon ? it.weapon.label : "";
       if (!groups.has(g)) groups.set(g, []);
       groups.get(g).push(it);
     }
-    for (const g of [...groups.keys()].sort()) {
+    for (const g of [...groups.keys()].sort((a, b) => kindRank(a) - kindRank(b) || a.localeCompare(b))) {
       const list = groups.get(g);
       if (g) html += `<h4 class="kind">${esc(g)}<small>${list.length}</small></h4>`;
-      html += `<div class="grid">` + list.map((it) => tileHtml(it, changed)).join("") + `</div>`;
+      html += `<div class="grid">` + list.map((it) => tileHtml(it, changed, eq)).join("") + `</div>`;
     }
     html += `</section>`;
   }
@@ -378,6 +419,12 @@ function render(changed = new Set()) {
   renderDetail();
 }
 
+function eqLine(it) {
+  if (it.equipped) return `<div class="eqline eq">Equipped · ${esc(it.equipped)}</div>`;
+  const eq = equippedDps(), up = upBy(it, eq);
+  return up ? `<div class="eqline up">&#9650; ${up} DPS more than your equipped ${esc(eq.get(it.weapon.label).name)}</div>` : "";
+}
+
 function renderDetail() {
   const it = state && state.items.find((x) => key(x) === selected);
   if (!it) { $("detail").innerHTML = `<div class="hint">Click an item for details.</div>`; return; }
@@ -386,7 +433,7 @@ function renderDetail() {
     it.mats.map((m) => `<div class="mat">${m.icon ? `<img src="${esc(m.icon)}" alt="">` : ""}${esc(m.name)}</div>`).join("") + `</div>` : "";
   $("detail").innerHTML = `<div class="big"><img src="${esc(it.icon)}" alt=""></div><div>` +
     `<h3>${esc(it.name)}${it.count > 1 ? ` <small>x${it.count}</small>` : ""}</h3>` +
-    (it.brand ? `<div class="brand">${esc(it.brand)}</div>` : "") + statsHtml(it) + texts + mats + `</div>`;
+    (it.brand ? `<div class="brand">${esc(it.brand)}</div>` : "") + eqLine(it) + statsHtml(it) + texts + mats + `</div>`;
 }
 
 async function poll() {

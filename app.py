@@ -372,9 +372,13 @@ def build_state():
         guns, perks = ts.skills(p).get("Guns", 0), ts.perks(p)
     except Exception:  # skills not found in this save: DPS without the Guns skill
         guns, perks = 0, []
+    try:
+        slots = ts.equipped(p)  # {position in inventory(): slot name}
+    except Exception:  # record not found: nothing marked as equipped
+        slots = {}
     db = item_db(tuple(sorted({r["path"] for r in inv} | {m for r in inv for m in r.get("mods", [])})))
     items, bits, hidden = [], 0, []
-    for r in inv:
+    for pos, r in enumerate(inv):
         if r["path"].endswith("/Bit_Cartridge"):
             bits += r["count"]
             continue
@@ -401,6 +405,8 @@ def build_state():
                 # gear marked as junk is in the game's Junk tab only
                 "tab": "Junk" if r["junk"] else tab_of(r["path"]),
                 "junk": r["junk"],
+                # slot it is equipped in ("Weapon 1", "Armor", ...), None if not equipped
+                "equipped": slots.get(pos),
                 # tile colour = Item.ItemRarity (props.py); matched the game on every coloured
                 # tile of the 2026-11-30 screenshots. Mod items have their own orange tile instead.
                 "rarity": info.get("rarity"),
