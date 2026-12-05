@@ -336,6 +336,16 @@ def tab_of(path):
 NOT_SHOWN = re.compile(r"/Armor/Accessories/")
 
 
+def shown_mods(r):
+    """Installed mods as the item card lists them. The save links an armor Materials mod to every
+    weapon too (ArmorMod_Material_*), which the weapon card in the game does not list (Vatra's
+    screenshots of 4 weapon cards, 2026-12-05); on armor it stays (not compared with the game)."""
+    mods = r.get("mods", [])
+    if tab_of(r["path"]) == "Weapons":
+        mods = [m for m in mods if "/Mods/Armor/Materials/" not in m]
+    return mods
+
+
 def gear_stats(r, guns, perks):
     """Weapon DPS or armor rating and effects for the Weapons, Armor and Helmets tabs (stats.py);
     {} for other items, {"stats_error"} if the blueprint could not be read."""
@@ -403,7 +413,7 @@ def build_state():
                         "text": (db.get(m, {}).get("texts") or [None])[0],
                         "icon": icon_file(db.get(m, {}).get("icon")),
                     }
-                    for m in r.get("mods", [])
+                    for m in shown_mods(r)
                 ],
                 **gear_stats(r, guns, perks),
             }

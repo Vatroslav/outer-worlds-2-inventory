@@ -9,9 +9,12 @@ What the numbers are (patch 2.1.0, read from the game files 2026-12-05):
   same name, so a value comes from the nearest layer that has it: the item, its parents, then the
   FireMode blueprint class (FireMode_LongGun_C, ...). A zero-masked value is an explicit 0; a value
   set nowhere is the native default, which is not in the game files (taken as 1 projectile per shot).
-- Mods and the weapon itself: WeaponStatModifiers [{RpgStat, Value, ModifierType, Group}]; the
-  nearest blueprint that sets the list wins (a mod's own list replaces its parent's). Counted here:
-  DamageRanged_Stat and GunShotsPerShot_Stat. A mod's OverrideFireMode changes the fire mode.
+- Mods and the weapon itself: WeaponStatModifiers [{RpgStat, Value, ModifierType, Group}].
+  Counted here: DamageRanged_Stat and GunShotsPerShot_Stat multipliers, multiplied together. For a
+  mod the list of its root blueprint counts (the generic mod, not the per-weapon variant): the Force
+  Charger variant for the machine pistol sets x0.9 but the card matches its parent's x0.8 (one
+  weapon checked). The weapon's own list: the nearest blueprint that sets it. A mod's
+  OverrideFireMode changes the fire mode.
 - Guns skill: Guns_Skill.SkillStatMods, DamageRanged_Stat multiplier on a linear curve 0 -> 1.0,
   20 -> 3.0 and constant beyond, i.e. +10 % per level up to 20. The level is the points in the save
   (save.skills): skill bonuses from gear are not in the save and not counted.
@@ -23,10 +26,13 @@ What the numbers are (patch 2.1.0, read from the game files 2026-12-05):
 - Effects of armor types and helmets: StatModifierStatusEffect subobjects of their spell
   blueprints (ArmorType.Spell, Item.ItemEquippedSpell), merged with the parent spell by name.
 
-DPS = damage per projectile x projectiles per shot x shots per second x multipliers, as the game
-describes its DPS setting ("when continuously fired, if all projectiles hit", no reload or
-magazine). How the game combines the multipliers and times bursts is not confirmed yet: compare
-with the item card in the game before trusting a number.
+DPS = BaseDamage x projectiles per shot x Guns x mod multipliers / seconds per shot, seconds per
+shot = ShotTime + ReChamberTime (when bRequiresReChamberOnFire: bolt and pump action). Checked
+against the item cards in the game (Show Base Item Stats off, save of 2026-12-05 18:30): sniper
+rifle 55, marksman rifle 47, machine pistol with Force Charger and Double Barrel 330, all exact.
+Not matched: the pump shotgun (card 267, this formula 330), so shotguns carry a note. Burst timing
+is an estimate (no burst weapon checked). The card's own "Damage" line is not this damage x Guns
+(it shows about x2 of BaseDamage for most weapons), so the page shows no damage per shot.
 """
 
 import re
@@ -145,7 +151,7 @@ def weapon_base(path, mods):
             mcdos, _mnat = props.chain(mp)
         except Exception:
             continue
-        effects += _modifiers(mcdos, "WeaponStatModifiers")
+        effects += _modifiers(list(reversed(mcdos)), "WeaponStatModifiers")  # root mod first
         for _p, v in mcdos:
             if v.get("OverrideFireMode"):
                 mode = v["OverrideFireMode"]
@@ -156,7 +162,11 @@ def weapon_base(path, mods):
         elif stat == "GunShotsPerShot_Stat" and mtype == 1:
             pellet_mult *= value
     shot = _num(fm.get("ShotTime"))
+    if fm.get("bRequiresReChamberOnFire"):
+        shot += _num(fm.get("ReChamberTime"))
     notes, rate = [], None
+    if kind == "Shotgun":
+        notes.append("Shotguns: not yet matched with the game card (the pump shotgun card shows less)")
     if mode in (1, 4) and shot > 0:
         rate = 1 / shot
     elif mode == 2 and shot > 0:

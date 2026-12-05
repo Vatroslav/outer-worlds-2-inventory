@@ -322,9 +322,8 @@ function statsHtml(it) {
     const w = it.weapon;
     h += `<div class="stats"><b>${esc(w.label)}</b> · ${esc(w.mode)}` +
       (w.dps ? `<div class="dps">DPS ${Math.round(w.dps)}</div>` : "") +
-      `<div>Damage ${fmt(w.damage)}${w.pellets !== 1 ? ` x ${fmt(w.pellets)} projectiles` : ""} per shot` +
-      (w.rate ? `, ${fmt(w.rate)} shots per second` : "") + `</div>` +
-      `<div class="dim">With your Guns skill (${w.guns}) and mods. Not yet checked against the item card in the game.</div>` +
+      (w.rate ? `<div>${fmt(w.rate)} shots per second${w.pellets !== 1 ? `, ${fmt(w.pellets)} projectiles per shot` : ""}</div>` : "") +
+      `<div class="dim">With your Guns skill (${w.guns}) and mods, as the item card in the game.</div>` +
       w.notes.map((n) => `<div class="dim">${esc(n)}</div>`).join("") + `</div>`;
   }
   if (it.armor && (it.armor.rating != null || it.armor.effects.length)) {
