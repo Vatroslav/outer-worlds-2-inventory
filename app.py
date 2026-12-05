@@ -357,7 +357,7 @@ def gear_stats(r, guns, perks):
 
         if tab == "Weapons":
             w = stats.weapon(r["path"], r.get("mods", []), guns, perks)
-            keep = ("label", "mode", "damage", "pellets", "rate", "dps", "guns", "notes")
+            keep = ("label", "mode", "damage", "pellets", "rate", "dps", "estimate", "guns", "notes")
             return {"weapon": {k: w[k] for k in keep}}
         return {"armor": stats.armor(r["path"])}
     except Exception as e:  # a blueprint the readers do not understand: no stats, not a broken page

@@ -315,11 +315,13 @@ const KIND_ORDER = ["Pistol", "Shotgun", "Marksman Rifle", "Sniper Rifle"];
 const kindRank = (g) => { const i = KIND_ORDER.indexOf(g); return i < 0 ? KIND_ORDER.length : i; };
 
 // DPS of the equipped weapon of each kind; with two of one kind equipped, the weaker one (the one
-// a better weapon would replace). Kinds with nothing equipped get no comparison.
+// a better weapon would replace). Kinds with nothing equipped get no comparison, and neither do
+// approximate DPS values (burst) or kinds without DPS (shotguns: stats.py).
+const exactDps = (it) => it.weapon && it.weapon.dps && !it.weapon.estimate;
 function equippedDps() {
   const m = new Map();
   for (const it of state.items) {
-    if (!it.equipped || !it.weapon || !it.weapon.dps) continue;
+    if (!it.equipped || !exactDps(it)) continue;
     const cur = m.get(it.weapon.label);
     if (!cur || it.weapon.dps < cur.dps) m.set(it.weapon.label, { dps: it.weapon.dps, name: it.name });
   }
@@ -328,13 +330,13 @@ function equippedDps() {
 
 // how much more DPS an unequipped weapon has than the equipped one of its kind, else 0
 function upBy(it, eq) {
-  if (it.equipped || !it.weapon || !it.weapon.dps || !eq.has(it.weapon.label)) return 0;
+  if (it.equipped || !exactDps(it) || !eq.has(it.weapon.label)) return 0;
   const d = Math.round(it.weapon.dps) - Math.round(eq.get(it.weapon.label).dps);
   return d > 0 ? d : 0;
 }
 
 function tileStat(it, up) {
-  if (it.weapon && it.weapon.dps) return `DPS ${Math.round(it.weapon.dps)}` + (up ? ` &#9650; +${up}` : "");
+  if (it.weapon && it.weapon.dps) return `DPS ${it.weapon.estimate ? "~" : ""}${Math.round(it.weapon.dps)}` + (up ? ` &#9650; +${up}` : "");
   if (it.armor && it.armor.rating != null) return `Armor ${Math.round(it.armor.rating)}`;
   return "";
 }
@@ -361,9 +363,9 @@ function statsHtml(it) {
   if (it.weapon) {
     const w = it.weapon;
     h += `<div class="stats"><b>${esc(w.label)}</b> · ${esc(w.mode)}` +
-      (w.dps ? `<div class="dps">DPS ${Math.round(w.dps)}</div>` : "") +
+      (w.dps ? `<div class="dps">DPS ${w.estimate ? "~" : ""}${Math.round(w.dps)}</div>` : "") +
       (w.rate ? `<div>${fmt(w.rate)} shots per second${w.pellets !== 1 ? `, ${fmt(w.pellets)} projectiles per shot` : ""}</div>` : "") +
-      `<div class="dim">With your Guns skill (${w.guns}) and mods, as the item card in the game.</div>` +
+      (w.dps ? `<div class="dim">With your Guns skill (${w.guns}) and mods, as the item card in the game.</div>` : "") +
       w.notes.map((n) => `<div class="dim">${esc(n)}</div>`).join("") + `</div>`;
   }
   if (it.armor && (it.armor.rating != null || it.armor.effects.length)) {

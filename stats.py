@@ -30,9 +30,14 @@ DPS = BaseDamage x projectiles per shot x Guns x mod multipliers / seconds per s
 shot = ShotTime + ReChamberTime (when bRequiresReChamberOnFire: bolt and pump action). Checked
 against the item cards in the game (Show Base Item Stats off, save of 2026-12-05 18:30): sniper
 rifle 55, marksman rifle 47, machine pistol with Force Charger and Double Barrel 330, all exact.
-Not matched: the pump shotgun (card 267, this formula 330), so shotguns carry a note. Burst timing
-is an estimate (no burst weapon checked). The card's own "Damage" line is not this damage x Guns
-(it shows about x2 of BaseDamage for most weapons), so the page shows no damage per shot.
+Not matched: shotguns. Cards of 2026-12-05 21:04 (Guns 5): Trench Shotgun (pump, 22 x 8 pellets,
+ShotTime 0.3 + ReChamberTime 0.5) 252 where this formula gives 330, Triple Barrel Shotgun (15 x 8,
+ShotTime 0.4, LastShotShotTime 0.533, PostBurstDelay 0.2) 248 where it gives 450; no combination of
+the fire mode values, ammo, falloff curve, perks or gear found fits both. The game computes the card
+DPS in native code (EItemStat::DPS), so shotguns get no DPS and no comparison. Burst timing is an
+estimate (no burst weapon checked): shown as approximate and not compared either. The card's own
+"Damage" line is not this damage x Guns (it shows about x2 of BaseDamage for most weapons), so the
+page shows no damage per shot.
 """
 
 import re
@@ -164,9 +169,7 @@ def weapon_base(path, mods):
     shot = _num(fm.get("ShotTime"))
     if fm.get("bRequiresReChamberOnFire"):
         shot += _num(fm.get("ReChamberTime"))
-    notes, rate = [], None
-    if kind == "Shotgun":
-        notes.append("Shotguns: not yet matched with the game card (the pump shotgun card shows less)")
+    notes, rate, estimate = [], None, False
     if mode in (1, 4) and shot > 0:
         rate = 1 / shot
     elif mode == 2 and shot > 0:
@@ -174,11 +177,16 @@ def weapon_base(path, mods):
         n = fm.get("ShotsPerBurst") or round(burst / shot) + 1
         cycle = burst + _num(fm.get("PostBurstDelay"))
         rate = n / cycle if cycle > 0 else None
-        notes.append("Burst: shots per second is an estimate")
+        estimate = True
+        notes.append("Burst: shots per second is an estimate, so this DPS is approximate and not compared")
     elif mode in (3, 5):
         notes.append("Charge weapon: no DPS (depends on how long you charge)")
     pellets_total = pellets * pellet_mult
     dmg = damage * dmg_mult
+    dps = dmg * pellets_total * rate if rate else None
+    if kind == "Shotgun":  # the mismatch may be in the timing too, so no shots per second either
+        dps, rate = None, None
+        notes.append("Shotguns: no DPS. QUACK's formula does not match the game cards (Trench Shotgun 330 here, 252 in the game; Triple Barrel Shotgun 450 here, 248 in the game), so shotguns are not compared")
     out = {
         "kind": kind,
         "label": stat_label(kind) if kind else "Other",
@@ -186,7 +194,8 @@ def weapon_base(path, mods):
         "damage": dmg,
         "pellets": pellets_total,
         "rate": rate,
-        "dps_base": dmg * pellets_total * rate if rate else None,
+        "dps_base": dps,
+        "estimate": estimate,
         "notes": notes,
         "sharpshooter": kind in SHARPSHOOTER,
     }
