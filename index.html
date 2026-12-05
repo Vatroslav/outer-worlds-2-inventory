@@ -88,6 +88,19 @@ section h2 small { font-family: "TwCen"; font-size: 14px; color: var(--dim); let
 .detail p { margin: 6px 0 0; color: #c4d2e1; font-size: 16px; line-height: 1.25; white-space: pre-line; }
 .detail p.flavor { color: var(--dim); font-style: italic; }
 .detail .hint { color: var(--dim); align-self: center; }
+/* weapon DPS and armor rating (stats.py): under the tile name and in the detail */
+.item .stat { font-family: "TwCenCond"; font-size: 15px; color: var(--gold); letter-spacing: .5px; }
+h4.kind { font-family: "TwCenCond"; font-weight: normal; text-transform: uppercase; letter-spacing: 1px; color: var(--dim); font-size: 16px; margin: 10px 2px 4px; }
+h4.kind small { font-family: "TwCen"; letter-spacing: 0; margin-left: 4px; }
+.detail .stats { margin-top: 6px; font-size: 16px; color: #c4d2e1; line-height: 1.3; }
+.detail .stats b, .mods > b { font-family: "TwCenCond"; font-weight: normal; text-transform: uppercase; letter-spacing: 1px; color: var(--gold); font-size: 15px; }
+.mods > b { color: var(--dim); }
+.detail .stats .dps { font-family: "OBSTOW", serif; font-size: 22px; color: #f2f5f9; letter-spacing: 1px; }
+.detail .dim { color: var(--dim); font-size: 14px; }
+.mods { margin-top: 8px; }
+.modline { display: flex; gap: 8px; align-items: center; margin-top: 4px; font-size: 15px; }
+.modline img { width: 34px; height: 34px; flex: 0 0 34px; }
+.modline small { display: block; color: var(--dim); font-size: 14px; }
 .mats { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 8px; align-items: center; }
 .mats b { font-family: "TwCenCond"; font-weight: normal; text-transform: uppercase; letter-spacing: 1px; color: var(--dim); font-size: 14px; }
 .mat { display: flex; align-items: center; gap: 4px; font-size: 15px; }
@@ -280,6 +293,55 @@ function renderFilters() {
   });
 }
 
+// value a tab is sorted by: weapon DPS, armor rating; -1 for everything else (name order)
+const statOf = (it) => (it.weapon && it.weapon.dps) || (it.armor && it.armor.rating) || -1;
+
+function tileStat(it) {
+  if (it.weapon && it.weapon.dps) return `DPS ${Math.round(it.weapon.dps)}`;
+  if (it.armor && it.armor.rating != null) return `Armor ${Math.round(it.armor.rating)}`;
+  return "";
+}
+
+function tileHtml(it, changed) {
+  const k = key(it);
+  const overlay = it.mod ? '<div class="modgrid"></div>'
+    : it.rarity && it.rarity !== "common" ? `<div class="q ${esc(it.rarity)}"></div>` : "";
+  const st = tileStat(it);
+  return `<div class="item ${it.mod ? "mod" : ""} ${selected === k ? "sel" : ""} ${changed.has(k) ? "changed" : ""}" data-key="${esc(k)}">` +
+    `<div class="tile"><div class="glow"></div>${overlay}` +
+    `<img class="icon" src="${esc(it.icon)}" alt="">${it.count > 1 ? `<div class="count">${it.count}</div>` : ""}` +
+    `<div class="frame"></div></div><div class="name">${esc(it.name)}</div>` +
+    (st ? `<div class="stat">${st}</div>` : "") + `</div>`;
+}
+
+const fmt = (v) => (Math.round(v * 10) / 10).toString();
+
+function statsHtml(it) {
+  let h = "";
+  if (it.weapon) {
+    const w = it.weapon;
+    h += `<div class="stats"><b>${esc(w.label)}</b> · ${esc(w.mode)}` +
+      (w.dps ? `<div class="dps">DPS ${Math.round(w.dps)}</div>` : "") +
+      `<div>Damage ${fmt(w.damage)}${w.pellets !== 1 ? ` x ${fmt(w.pellets)} projectiles` : ""} per shot` +
+      (w.rate ? `, ${fmt(w.rate)} shots per second` : "") + `</div>` +
+      `<div class="dim">With your Guns skill (${w.guns}) and mods. Not yet checked against the item card in the game.</div>` +
+      w.notes.map((n) => `<div class="dim">${esc(n)}</div>`).join("") + `</div>`;
+  }
+  if (it.armor && (it.armor.rating != null || it.armor.effects.length)) {
+    const a = it.armor;
+    h += `<div class="stats">` + (a.kind ? `<b>${esc(a.kind)} armor</b>` : "") +
+      (a.rating != null ? `<div class="dps">Armor ${Math.round(a.rating)}</div>` : "") +
+      a.effects.map((e) => `<div>${esc(e)}</div>`).join("") + `</div>`;
+  }
+  if (it.stats_error) h += `<div class="stats dim">Stats could not be read: ${esc(it.stats_error)}</div>`;
+  if (it.mods && it.mods.length) {
+    h += `<div class="mods"><b>Mods</b>` + it.mods.map((m) => `<div class="modline">` +
+      (m.icon ? `<img src="${esc(m.icon)}" alt="">` : "") +
+      `<div>${esc(m.name)}${m.text ? `<small>${esc(m.text)}</small>` : ""}</div></div>`).join("") + `</div>`;
+  }
+  return h;
+}
+
 function render(changed = new Set()) {
   renderFilters();
   const q = $("search").value.trim().toLowerCase();
@@ -287,21 +349,24 @@ function render(changed = new Set()) {
   for (const tab of state.tabs) {
     if (hiddenTabs.has(tab)) continue;
     const items = state.items.filter((it) => it.tab === tab && (!q || it.name.toLowerCase().includes(q)))
-      .sort((a, b) => a.name.localeCompare(b.name));
+      .sort((a, b) => (statOf(b) - statOf(a)) || a.name.localeCompare(b.name));
     if (!items.length) continue;
     const total = items.reduce((s, it) => s + it.count, 0);
     html += `<section><h2>${esc(tab)} <small>${items.length} ${items.length === 1 ? "stack" : "stacks"}` +
-      (total !== items.length ? `, ${total} pcs` : "") + `</small></h2><div class="divider"></div><div class="grid">`;
+      (total !== items.length ? `, ${total} pcs` : "") + `</small></h2><div class="divider"></div>`;
+    // weapons by kind (pistol, shotgun, ...), kinds in name order, highest DPS first within a kind
+    const groups = new Map();
     for (const it of items) {
-      const k = key(it);
-      const overlay = it.mod ? '<div class="modgrid"></div>'
-        : it.rarity && it.rarity !== "common" ? `<div class="q ${esc(it.rarity)}"></div>` : "";
-      html += `<div class="item ${it.mod ? "mod" : ""} ${selected === k ? "sel" : ""} ${changed.has(k) ? "changed" : ""}" data-key="${esc(k)}">` +
-        `<div class="tile"><div class="glow"></div>${overlay}` +
-        `<img class="icon" src="${esc(it.icon)}" alt="">${it.count > 1 ? `<div class="count">${it.count}</div>` : ""}` +
-        `<div class="frame"></div></div><div class="name">${esc(it.name)}</div></div>`;
+      const g = tab === "Weapons" && it.weapon ? it.weapon.label : "";
+      if (!groups.has(g)) groups.set(g, []);
+      groups.get(g).push(it);
     }
-    html += `</div></section>`;
+    for (const g of [...groups.keys()].sort()) {
+      const list = groups.get(g);
+      if (g) html += `<h4 class="kind">${esc(g)}<small>${list.length}</small></h4>`;
+      html += `<div class="grid">` + list.map((it) => tileHtml(it, changed)).join("") + `</div>`;
+    }
+    html += `</section>`;
   }
   $("main").innerHTML = html || `<p class="hint">Nothing to show.</p>`;
   $("main").querySelectorAll(".item").forEach((el) => el.onclick = () => {
@@ -322,7 +387,7 @@ function renderDetail() {
     it.mats.map((m) => `<div class="mat">${m.icon ? `<img src="${esc(m.icon)}" alt="">` : ""}${esc(m.name)}</div>`).join("") + `</div>` : "";
   $("detail").innerHTML = `<div class="big"><img src="${esc(it.icon)}" alt=""></div><div>` +
     `<h3>${esc(it.name)}${it.count > 1 ? ` <small>x${it.count}</small>` : ""}</h3>` +
-    (it.brand ? `<div class="brand">${esc(it.brand)}</div>` : "") + texts + mats + `</div>`;
+    (it.brand ? `<div class="brand">${esc(it.brand)}</div>` : "") + statsHtml(it) + texts + mats + `</div>`;
 }
 
 async function poll() {

@@ -34,6 +34,9 @@ MSIX, and new files it writes under AppData land in its private copy.
 ## Where things are
 
 - Save format and parsing: `save.py` docstring. Game files: `game.py`, `iostore.py`.
+- Weapon DPS, armor rating, effects of armor and helmets, Sharpshooter: `stats.py` docstring.
+  Blueprint values: `props.py` (unversioned properties); classes a patch changed after the usmap
+  mappings were made get their layout from the game exe: `exeschema.py` docstring.
 - Locked view (red requirements read from Steam screenshots with Windows OCR, paired with the
   nearest save): `locked.py` docstring; data in `cache/locked.json`. Region map, its bounds and the
   fog of war: `worldmap.py` docstring; the full map image (`cache/assets/maps/<code>.png`) shows

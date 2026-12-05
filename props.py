@@ -29,6 +29,9 @@ FIXED = {
     "DateTime": 8, "Timespan": 8, "FrameNumber": 4, "Box": 49, "Box2D": 33, "Box2f": 17,
     "Matrix": 128, "TwoVectors": 48, "SimpleCurveKey": 8, "RichCurveKey": 27, "FrameRate": 8,
     "NavAgentSelector": 4,
+    # FKeyHandleMap writes nothing outside the editor's undo buffer, yet a curve can list it
+    # (the skill curves of Guns_Skill, 2026-12-05: with 0 bytes the CDO reads to its exact end)
+    "KeyHandleMap": 0,
 }
 
 _script = None
@@ -100,7 +103,9 @@ class Reader:
             raise ValueError(f"struct {sname} not in mappings")
         return {schema[i][0]: v for i, v in self.properties(schema).items()}
 
-    def value(self, t, zero=False):
+    def value(self, t, zero=False, inner=False):
+        """inner: an element of an array, set or map. There an enum is an FName (EItemTier::Four),
+        at the top level its integer (the armor tier map of ArmorType_Player_Heavy, 2026-12-05)."""
         k = t[0]
         if zero:
             return None
@@ -135,21 +140,21 @@ class Reader:
         if k in ("SoftObjectProperty", "AssetObjectProperty"):
             return self.soft_path()
         if k == "EnumProperty":
-            return self.value(t[1])
+            return self.name() if inner else self.value(t[1])
         if k == "StructProperty":
             return self.struct(t[1])
         if k == "ArrayProperty":
-            return [self.value(t[1]) for _ in range(self.unpack("<i"))]
+            return [self.value(t[1], inner=True) for _ in range(self.unpack("<i"))]
         if k == "SetProperty":
             for _ in range(self.unpack("<i")):
-                self.value(t[1])
-            return [self.value(t[1]) for _ in range(self.unpack("<i"))]
+                self.value(t[1], inner=True)
+            return [self.value(t[1], inner=True) for _ in range(self.unpack("<i"))]
         if k == "MapProperty":
             for _ in range(self.unpack("<i")):
-                self.value(t[1])
+                self.value(t[1], inner=True)
             out = []
             for _ in range(self.unpack("<i")):
-                out.append((self.value(t[1]), self.value(t[2])))
+                out.append((self.value(t[1], inner=True), self.value(t[2], inner=True)))
             return out
         if k == "DelegateProperty":
             return (self.unpack("<i"), self.name())
@@ -226,6 +231,45 @@ def chain(path):
             raise ValueError(f"{pkg}: CDO read ends at {r.q} of {len(data)}")
         out.append((pkg, {schema[k][0]: v for k, v in vals.items()}))
     return out, native
+
+
+_pkgs = {}
+
+
+def package(path):
+    """ZenPackage of a /Game/... path (kept in memory), or None if the game has no such package."""
+    if path not in _pkgs:
+        raw = game.package_bytes(path)
+        _pkgs[path] = ZenPackage(raw) if raw else None
+    return _pkgs[path]
+
+
+def resolve(z, idx):
+    """An object reference ('obj', idx) of package z -> (package path, object name).
+
+    idx > 0 is export idx-1 of z itself; idx < 0 is import -idx-1: a u64 in the import map, top
+    bits 2 = another package (package index in bits 32-61, the low 32 bits index the imported public
+    export hashes; the object is the export of that package whose public hash matches, u64 at +56 of
+    its export map entry), top bits 1 = a script object (/Script/...). (None, None) for null."""
+    if idx > 0:
+        return (None, z.exports[idx - 1]["name"])
+    if idx == 0:
+        return (None, None)
+    (v,) = struct.unpack_from("<Q", z.data, z.import_map_off + 8 * (-idx - 1))
+    if v >> 62 == 1:
+        full = script().get(v)
+        return ("/Script", full.rsplit(".", 1)[-1] if full else None)
+    if v >> 62 != 2:
+        return (None, None)
+    path = z.imported_packages()[(v >> 32) & 0x3FFFFFFF]
+    (hashes,) = struct.unpack_from("<i", z.data, 24)
+    (h,) = struct.unpack_from("<Q", z.data, hashes + 8 * (v & 0xFFFFFFFF))
+    t = package(path)
+    if t is not None:
+        for i, e in enumerate(t.exports):
+            if struct.unpack_from("<Q", t.data, t.export_map_off + 72 * i + 56)[0] == h:
+                return (path, e["name"])
+    return (path, None)
 
 
 def lookup(path, prop, default=None):

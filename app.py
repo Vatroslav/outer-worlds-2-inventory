@@ -22,8 +22,10 @@ How it works:
   the reader too (reader-start.txt, see start_reader).
 - Save backups: backup.py copies every new save into save-backups/ (watcher and --open).
 
-Not shown (yet): prices, amounts of breakdown materials, weapon stats. Those are unversioned
-properties in the blueprints, not text.
+- Weapon DPS, armor rating and the effects of armor and helmets come from stats.py (blueprint
+  values, the installed mods and the Guns skill in the save); the Weapons tab groups by weapon kind.
+
+Not shown (yet): prices, amounts of breakdown materials.
 
 Usage:
   python app.py            # extract assets and print a summary
@@ -334,11 +336,33 @@ def tab_of(path):
 NOT_SHOWN = re.compile(r"/Armor/Accessories/")
 
 
+def gear_stats(r, guns, perks):
+    """Weapon DPS or armor rating and effects for the Weapons, Armor and Helmets tabs (stats.py);
+    {} for other items, {"stats_error"} if the blueprint could not be read."""
+    tab = tab_of(r["path"])
+    if tab not in ("Weapons", "Armor", "Helmets"):
+        return {}
+    try:
+        import stats
+
+        if tab == "Weapons":
+            w = stats.weapon(r["path"], r.get("mods", []), guns, perks)
+            keep = ("label", "mode", "damage", "pellets", "rate", "dps", "guns", "notes")
+            return {"weapon": {k: w[k] for k in keep}}
+        return {"armor": stats.armor(r["path"])}
+    except Exception as e:  # a blueprint the readers do not understand: no stats, not a broken page
+        return {"stats_error": f"{type(e).__name__}: {e}"}
+
+
 def build_state():
     save = ts.latest_save()
     p = ts.player(ts.load(save))
     inv = ts.inventory(p) + ts.inhaler_items(p)
-    db = item_db(tuple(sorted({r["path"] for r in inv})))
+    try:
+        guns, perks = ts.skills(p).get("Guns", 0), ts.perks(p)
+    except Exception:  # skills not found in this save: DPS without the Guns skill
+        guns, perks = 0, []
+    db = item_db(tuple(sorted({r["path"] for r in inv} | {m for r in inv for m in r.get("mods", [])})))
     items, bits, hidden = [], 0, []
     for r in inv:
         if r["path"].endswith("/Bit_Cartridge"):
@@ -372,6 +396,16 @@ def build_state():
                 "rarity": info.get("rarity"),
                 "mod": "/Item/Mods/" in r["path"],
                 "mats": mats if r["junk"] else [],
+                # installed mods: name and the game's own effect text (first text of the mod item)
+                "mods": [
+                    {
+                        "name": db.get(m, {}).get("name") or m.rsplit("/", 1)[-1],
+                        "text": (db.get(m, {}).get("texts") or [None])[0],
+                        "icon": icon_file(db.get(m, {}).get("icon")),
+                    }
+                    for m in r.get("mods", [])
+                ],
+                **gear_stats(r, guns, perks),
             }
         )
     st = save.stat()
@@ -382,6 +416,7 @@ def build_state():
         "bits": bits,
         "bits_icon": icon_file(db.get("/Game/Blueprints/Item/Currency/Bit_Cartridge", {}).get("icon")),
         "hidden": len(hidden),
+        "guns": guns,
         "tabs": TABS,
         "items": items,
     }

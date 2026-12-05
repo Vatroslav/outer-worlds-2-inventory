@@ -52,6 +52,7 @@ class Mappings:
         if comp != 0:
             raise ValueError(f"compressed usmap ({comp}): not supported")
         self.version = ver
+        self._own, self._missing = {}, set()
         self._b, self._q = b, q
         n = self._u32()
         self.names = []
@@ -125,20 +126,51 @@ class Mappings:
             return (t, self._type(), self._type())
         return (t,)
 
+    def own(self, name):
+        """(own {index: (name, type)}, own count) of a class or struct. When the game exe shows
+        properties a patch added after these mappings were made, the layout comes from the exe
+        (exeschema.py); without an exe or on any doubt, from the mappings."""
+        if name not in self._own:
+            s = self.structs[name]
+            try:
+                import exeschema
+
+                p = exeschema.patched(name, s["props"])
+            except Exception:
+                p = None
+            self._own[name] = (p, len(p)) if p else (s["props"], s["count"])
+        return self._own[name]
+
+    def known(self, name):
+        """Whether a class or struct is in the mappings or, added by a later patch, in the exe."""
+        if name not in self.structs and name not in self._missing:
+            try:
+                import exeschema
+
+                s = exeschema.new_struct(name)
+            except Exception:
+                s = None
+            if s is None:
+                self._missing.add(name)
+            else:
+                self.structs[name] = {"super": s["super"], "count": len(s["props"]), "props": s["props"]}
+                self._own[name] = (s["props"], len(s["props"]))
+        return name in self.structs
+
     def schema(self, name):
         """Property index -> (name, type) for a class or struct, super properties after its own
         (unversioned order); None if the class is not in the mappings."""
-        if name not in self.structs:
+        if not self.known(name):
             return None
         out, base, cur = {}, 0, name
         while cur:
-            s = self.structs.get(cur)
-            if s is None:
+            if not self.known(cur):
                 return None
-            for i, v in s["props"].items():
+            props, count = self.own(cur)
+            for i, v in props.items():
                 out[base + i] = v
-            base += s["count"]
-            cur = s["super"]
+            base += count
+            cur = self.structs[cur]["super"]
         return out
 
 
