@@ -259,7 +259,7 @@ a.go:hover { color: #fff; }
   display: inline-block; min-width: 22px; height: 22px; margin-right: 6px; border-radius: 50%; background: #ff5a46;
   color: #fff; font: 14px/22px "TwCenCond"; text-align: center; vertical-align: 3px;
 }
-/* open now: the newest save's skills or traits meet the requirement */
+/* open now: the newest save's skills meet the requirement */
 .lk .req.ok, .lk .alt .ok, .legend .ok { color: #5fe07a; }
 .pin.ok, .lk .num.ok { background: #2fb34f; }
 </style>
@@ -472,7 +472,12 @@ function showSaved() {
 const VIEWS = ["map", "locked", "inventory", "reader", "levelup"];
 let view = VIEWS.includes(localStorage.getItem("tow2inv.view")) ? localStorage.getItem("tow2inv.view") : "map";
 let locked = null, lockedJson = "";
-const skillOf = (r) => r.startsWith("Trait:") ? "Traits" : r.replace(/\s+\d+$/, "");
+const skillOf = (r) => r.replace(/\s+\d+$/, "");
+// Traits can't be taken later in the game (Vatra, 2026-12-05), so a "Trait: ..." requirement never
+// opens: the page drops it, and an entry that needs only a trait (none so far). locked.json keeps them.
+const isTrait = (r) => r.startsWith("Trait:");
+const noTraits = (entries) => entries.map((e) => ({ ...e, reqs: e.reqs.filter((r) => !isTrait(r)),
+  open: e.open && e.open.filter((r) => !isTrait(r)) })).filter((e) => e.reqs.length);
 const levelOf = (r) => { const m = r.match(/(\d+)$/); return m ? +m[1] : 0; };
 // open now: the newest save meets this requirement (locked.py passes), or any of the entry's
 const passes = (e, r) => !!(e.open && e.open.includes(r));
@@ -746,7 +751,7 @@ function renderLocked() {
     if (!groups.has(s)) groups.set(s, []);
     groups.get(s).push({ e, r });
   }
-  const names = [...groups.keys()].sort((a, b) => (a === "Traits") - (b === "Traits") || a.localeCompare(b));
+  const names = [...groups.keys()].sort((a, b) => a.localeCompare(b));
   for (const s of names) {
     const list = groups.get(s).sort((a, b) => levelOf(a.r) - levelOf(b.r) || a.e.time.localeCompare(b.e.time));
     html += `<section><h2>${esc(s)} <small>${list.length}</small></h2><div class="divider"></div>`;
@@ -803,6 +808,7 @@ async function pollLocked(again = true) {
     const text = await r.text();
     if (text !== lockedJson) {
       lockedJson = text; locked = JSON.parse(text);
+      locked.entries = noTraits(locked.entries || []);
       numberEntries();
       $("lockedCount").textContent = locked.entries.length || "";
       if (view === "locked") renderLocked();
@@ -862,9 +868,9 @@ const shownSkill = (k, names) => (k === "science" ? "Science!" : names.find((n) 
 function levelSteps(ab, entries, cap) {
   const names = Object.keys(ab.skills);
   const sim = Object.fromEntries(names.map((n) => [normSkill(n), ab.skills[n]]));
-  // Locked entries not open now, as their skill requirements ("Trait: ..." can't be bought with points)
+  // Locked entries not open now, as their skill requirements (traits are already dropped: noTraits)
   let todo = entries.filter((e) => !(e.open && e.open.length)).map((e) => e.reqs.map((r) => {
-    const m = !r.startsWith("Trait:") && r.match(/^(.*?)\s+(\d+)$/);
+    const m = r.match(/^(.*?)\s+(\d+)$/);
     return m && { k: normSkill(m[1]), n: +m[2] };
   }).filter((q) => q && q.k in sim)).filter((rs) => rs.length);
   const steps = [];

@@ -88,7 +88,8 @@ When you find a lock or a check you can't pass yet, press F12 (Steam screenshot)
 on screen. The app reads every new Steam screenshot of the game with the Windows text recognition
 (OCR); when a requirement is shown in red ("Lockpick 3", "Medical 4", "Trait: ..."), the screenshot
 lands in the Locked view, grouped by skill and sorted by level. Other screenshots are ignored, so
-F12 stays your normal screenshot key.
+F12 stays your normal screenshot key. Trait requirements are left out of the view (traits can't be
+taken later in the game); they stay in `cache/locked.json`.
 
 - Each entry shows the screenshot (click to enlarge), a small map around the spot, the other ways
   through that check, the map code and the time. "Remove" (click twice) hides an entry for good.
